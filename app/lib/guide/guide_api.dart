@@ -1,0 +1,145 @@
+// 5주차에 붙인 서버 기능 3개를 부르는 곳: 결과별 후속 안내, 일반 질문, 서류 초안 AI 다듬기.
+// 상담(/counsel)과 같은 서버 주소(kApiBase)를 쓴다. 보내는 글은 모두 이미 가린 글이어야 한다.
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../counsel/counsel_api.dart';
+
+/// 수사·재판 결과 (서버 followup.py 의 OUTCOMES 와 같은 이름)
+enum Outcome {
+  policeNoReferral('police_no_referral', '불송치 결정', '경찰이 사건을 검사에게 넘기지 않기로 했어요'),
+  policeSuspended('police_suspended', '수사중지 결정', '상대를 못 찾아 수사를 잠시 멈췄어요'),
+  policeReferred('police_referred', '송치 결정', '경찰이 사건을 검사에게 넘겼어요'),
+  prosecutionNoIndict('prosecution_no_indict', '불기소 처분', '검사가 재판에 넘기지 않기로 했어요'),
+  indicted('indicted', '기소 (재판 시작)', '검사가 상대를 재판에 넘겼어요'),
+  verdict('verdict', '판결 선고', '1심 판결이 나왔어요');
+
+  const Outcome(this.code, this.label, this.plain);
+  final String code;
+  final String label;
+  final String plain; // 통지서 이름을 몰라도 고를 수 있게 쉬운 말
+}
+
+class FollowupAnswer {
+  FollowupAnswer({
+    required this.label,
+    required this.means,
+    required this.todo,
+    required this.deadlines,
+    required this.citations,
+    required this.docs,
+    required this.nextStage,
+    required this.note,
+    required this.lookupFailed,
+    required this.disclaimer,
+  });
+  final String label;
+  final String means;
+  final List<String> todo;
+  final List<Deadline> deadlines;
+  final List<Citation> citations;
+  final List<String> docs; // DocKind 이름 (plea, restitution, statement, objection)
+  final String? nextStage; // CaseStage 이름
+  final String note;
+  final bool lookupFailed;
+  final String disclaimer;
+
+  factory FollowupAnswer.fromJson(Map<String, dynamic> j) => FollowupAnswer(
+        label: j['label'] as String,
+        means: j['means'] as String,
+        todo: (j['todo'] as List).cast<String>(),
+        deadlines: [
+          for (final d in j['deadlines'] as List)
+            Deadline(d['name'] as String, d['value'] as String)
+        ],
+        citations: [
+          for (final c in j['citations'] as List)
+            Citation(c['title'] as String, c['quote'] as String, c['url'] as String?)
+        ],
+        docs: (j['docs'] as List).cast<String>(),
+        nextStage: j['next_stage'] as String?,
+        note: (j['note'] as String?) ?? '',
+        lookupFailed: (j['lookup_failed'] as bool?) ?? false,
+        disclaimer: j['disclaimer'] as String,
+      );
+}
+
+class QaAnswer {
+  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer);
+  final String answer;
+  final List<Citation> citations;
+  final List<String> suggestions;
+  final String scope; // general | my_case | off_topic
+  final String disclaimer;
+
+  factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
+        j['answer'] as String,
+        [
+          for (final c in j['citations'] as List)
+            Citation(c['title'] as String, c['quote'] as String, c['url'] as String?)
+        ],
+        (j['suggestions'] as List).cast<String>(),
+        j['scope'] as String,
+        j['disclaimer'] as String,
+      );
+}
+
+class DraftPolish {
+  DraftPolish(this.paragraphs, this.fixed, this.notes);
+  final List<String> paragraphs;
+  final int fixed;
+  final List<String> notes;
+}
+
+class GuideApi {
+  GuideApi({http.Client? client, String? baseUrl})
+      : _client = client ?? http.Client(),
+        _base = baseUrl ?? kApiBase;
+
+  final http.Client _client;
+  final String _base;
+
+  Future<Map<String, dynamic>> _post(String path, Map<String, Object?> body) async {
+    final http.Response res;
+    try {
+      res = await _client
+          .post(Uri.parse('$_base$path'),
+              headers: {'Content-Type': 'application/json; charset=utf-8'}, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 90));
+    } catch (_) {
+      throw CounselApiException('서버에 연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.');
+    }
+    final text = utf8.decode(res.bodyBytes);
+    if (res.statusCode != 200) {
+      var msg = res.statusCode == 404
+          ? '서버가 아직 이 기능을 모르는 버전이에요. 서버를 새로 올린 뒤 다시 해 주세요.'
+          : '확인 중 문제가 생겼어요 (${res.statusCode}). 잠시 뒤 다시 시도해 주세요.';
+      try {
+        final d = jsonDecode(text)['detail'];
+        if (d is String) msg = d;
+      } catch (_) {}
+      throw CounselApiException(msg);
+    }
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  Future<FollowupAnswer> followup(Outcome o) async =>
+      FollowupAnswer.fromJson(await _post('/followup', {'outcome': o.code}));
+
+  /// question·history 는 이미 가린 글
+  Future<QaAnswer> ask(String question, List<(String role, String text)> history) async =>
+      QaAnswer.fromJson(await _post('/ask', {
+        'question': question,
+        'history': [
+          for (final h in history) {'role': h.$1, 'text': h.$2}
+        ],
+      }));
+
+  /// facts 는 이미 가린 사실 한 줄씩
+  Future<DraftPolish> draft(String kind, List<String> facts, {int? amount}) async {
+    final j = await _post('/draft', {'kind': kind, 'facts': facts, 'amount': amount});
+    return DraftPolish((j['paragraphs'] as List).cast<String>(), j['fixed'] as int,
+        (j['notes'] as List).cast<String>());
+  }
+}
