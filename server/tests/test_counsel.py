@@ -194,3 +194,19 @@ def test_busy_ai_returns_503(monkeypatch):
     app.dependency_overrides[get_law_source] = lambda: StaticLawSource([])
     r = TestClient(app).post("/counsel", json={"stage": "police", "message": "질문"})
     assert r.status_code == 503 and "다시 시도" in r.json()["detail"]
+
+
+A4 = Authority(
+    id="law:공소청법:제57조",
+    title="공소청법 제57조(항고 및 재항고)",
+    text="① 검사의 불기소처분에 불복하는 고소인이나 고발인은 「형사소송법」 제258조제1항에 따른 통지를 받은 날부터 30일 이내에 그 검사가 속한 지방공소청 또는 지청을 거쳐 서면으로 항고할 수 있다.",
+)
+
+
+def test_gongsocheong_appeal_deadline_is_kept():
+    """'검사의 불기소처분에 불복하는 고소인은 …30일 이내' 는 고소인이 할 일이라 남아야 한다."""
+    res = check([A4], [], [
+        {"name": "항고 기한", "value": "30일 이내", "source_id": A4.id,
+         "sentence": "검사의 불기소처분에 불복하는 고소인이나 고발인은 「형사소송법」 제258조제1항에 따른 통지를 받은 날부터 30일 이내에"},
+    ], "", [])
+    assert [d.value for d in res.deadlines] == ["30일 이내"]
