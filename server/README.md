@@ -8,7 +8,7 @@ counsel/             1:1 상담 모듈
   law_source.py      법령 조회 (LAW_SOURCE=api | mcp)
   citation_check.py  인용 확인 (코드로 검사)
   redact.py          한 번 더 가리기
-tests/               테스트 31개 (가짜 AI·가짜 법제처 응답, 실제 호출 없음)
+tests/               테스트 32개 (가짜 AI·가짜 법제처 응답, 실제 호출 없음)
 deploy/              systemd, Caddy 예시
 .env.example         비밀값 자리 (.env 로 복사해서 채움, 커밋 금지)
 ```

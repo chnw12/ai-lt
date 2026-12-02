@@ -37,6 +37,11 @@ BASE_QUERIES = {
 }
 NOTICE_QUERIES = ["형사소송법 제245조의7"]
 
+# 폐지·이관된 옛 조문 → 지금 조문. AI 가 옛 지식으로 고른 이름을 조회 전에 바꾼다.
+RENAMED = {
+    "검찰청법 제10조": "공소청법 제57조",  # 2026-10-02 공소청법(법률 제21490호)으로 폐지
+}
+
 
 class IntakeOut(BaseModel):
     summary: str = Field(description="사건을 한두 문장으로. 사람 이름·번호 쓰지 말 것")
@@ -131,6 +136,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     queries: list[str] = []
     for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + intake.search_queries:
         q = redact(q)[0].strip()
+        q = RENAMED.get(q, q)
         if q and "■" not in q and q not in queries:
             queries.append(q)
     queries = queries[:6]
