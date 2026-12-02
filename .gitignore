@@ -1,0 +1,22 @@
+# 비밀값
+.env
+*.env
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Flutter
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/android/local.properties
+app/android/.gradle/
+app/ios/Pods/
+*.iml
+.idea/

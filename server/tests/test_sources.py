@@ -1,0 +1,85 @@
+"""법령 조회·AI 선택 테스트. 법제처 응답은 문서 형식을 흉내 낸 가짜 응답 (실제 호출 안 함)."""
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from counsel.law_source import LawGoKrSource, make_law_source, parse_ref
+from counsel.llm import make_llm
+
+
+def test_parse_ref():
+    assert parse_ref("형사소송법 제260조") == ("형사소송법", 260, None)
+    assert parse_ref("형사소송법 제245조의7") == ("형사소송법", 245, 7)
+    assert parse_ref("소송촉진 등에 관한 특례법 제25조") == ("소송촉진 등에 관한 특례법", 25, None)
+    assert parse_ref("불송치 이의신청") is None
+
+
+def _fake_law_api(calls: list[str]):
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        assert req.url.params["OC"] == "test-oc"
+        if req.url.path.endswith("lawSearch.do"):
+            return httpx.Response(200, json={"LawSearch": {"law": [
+                {"법령명한글": "형사소송법 시행규칙", "법령일련번호": "1"},
+                {"법령명한글": "형사소송법", "법령일련번호": "999"},
+            ]}})
+        assert req.url.params["MST"] == "999"
+        return httpx.Response(200, json={"법령": {"조문": {"조문단위": [
+            {"조문번호": "245", "조문여부": "전문", "조문내용": "제2장 수사"},
+            {"조문번호": "245", "조문가지번호": "7", "조문여부": "조문", "조문제목": "고소인 등의 이의신청",
+             "조문내용": "제245조의7(고소인 등의 이의신청)",
+             "항": [{"항내용": "① 가짜 1항 내용."}, {"항내용": "② 가짜 2항 내용.", "호": {"호내용": "1. 가짜 호"}}]},
+            {"조문번호": "260", "조문여부": "조문", "조문내용": "제260조(재정신청) 가짜 내용"},
+        ]}}})
+    return handler
+
+
+def test_law_go_kr_finds_article_and_caches():
+    calls: list[str] = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_fake_law_api(calls)))
+    src = LawGoKrSource(oc="test-oc", client=client)
+
+    async def run():
+        a = await src.search("형사소송법 제245조의7")
+        b = await src.search("형사소송법 제260조")
+        c = await src.search("형사소송법 제1000조")
+        d = await src.search("그냥 낱말")
+        return a, b, c, d
+
+    a, b, c, d = asyncio.run(run())
+    assert a[0].id == "law:형사소송법:제245조의7"
+    assert a[0].title == "형사소송법 제245조의7(고소인 등의 이의신청)"
+    assert "가짜 2항 내용" in a[0].text and "가짜 호" in a[0].text
+    assert b[0].id == "law:형사소송법:제260조"
+    assert c == [] and d == []
+    # 법령 검색 1번, 본문 1번만 (캐시)
+    assert calls.count("/DRF/lawSearch.do") == 1 and calls.count("/DRF/lawService.do") == 1
+
+
+def test_make_llm_rejects_unknown(monkeypatch):
+    with pytest.raises(ValueError):
+        make_llm("unknown")
+
+
+def test_make_llm_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert type(make_llm("gemini")).__name__ == "GeminiLLM"
+
+
+def test_make_law_source(monkeypatch):
+    monkeypatch.setenv("LAW_OC", "x")
+    assert type(make_law_source("api")).__name__ == "LawGoKrSource"
+    assert type(make_law_source("mcp")).__name__ == "McpLawSource"
+    with pytest.raises(ValueError):
+        make_law_source("web")
+
+
+def test_health():
+    from main import app
+
+    r = TestClient(app).get("/health")
+    assert r.status_code == 200 and r.json()["ok"] is True

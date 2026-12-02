@@ -1,0 +1,49 @@
+"""AI 변호인단 서버. 실행: uvicorn main:app --host 127.0.0.1 --port 8000
+앞단 Caddy/nginx 가 https 로 받아 넘겨준다. 서버는 사건 내용을 저장하지 않는다.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from counsel import counsel_router
+from counsel.law_source import make_law_source
+from counsel.llm import make_llm
+from counsel.router import get_law_source, get_llm
+
+try:  # .env 파일이 있으면 읽는다 (systemd EnvironmentFile 을 쓰면 없어도 됨)
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
+# 요청 본문이 로그에 찍히지 않도록 접근 로그는 주소·상태만 (uvicorn 기본 형식)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    llm = make_llm()
+    laws = make_law_source()
+    app.dependency_overrides[get_llm] = lambda: llm
+    app.dependency_overrides[get_law_source] = lambda: laws
+    yield
+
+
+app = FastAPI(title="AI 변호인단", lifespan=lifespan, docs_url=None if os.getenv("ENV") == "prod" else "/docs")
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {
+        "ok": True,
+        "ai": os.getenv("AI_PROVIDER", "gemini"),
+        "law": os.getenv("LAW_SOURCE", "api"),
+    }
+
+
+app.include_router(counsel_router)

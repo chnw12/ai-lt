@@ -1,0 +1,80 @@
+"""앱 ↔ 서버 주고받는 모양. 앱이 이미 이름·연락처·계좌를 가린 글만 보낸다."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Stage = Literal["beforeReport", "police", "prosecution", "trial", "afterVerdict"]
+
+STAGE_LABEL: dict[str, str] = {
+    "beforeReport": "고소 전",
+    "police": "경찰 수사 중",
+    "prosecution": "검찰 처분",
+    "trial": "재판 중",
+    "afterVerdict": "판결 이후",
+}
+
+DISCLAIMER = (
+    "절차 정보 안내예요. 이 사건이 어떻게 될지는 단정할 수 없어요. "
+    "결정이 필요한 부분은 변호사나 담당 수사관에게 확인해 주세요."
+)
+
+
+class TimelineIn(BaseModel):
+    date: str | None = Field(default=None, max_length=20)
+    content: str = Field(max_length=300)
+    planned: bool = False
+
+
+class EvidenceIn(BaseModel):
+    label: str = Field(max_length=100)
+    have: bool = True
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "counselor"]
+    text: str = Field(max_length=2000)
+
+
+class CounselRequest(BaseModel):
+    stage: Stage
+    message: str = Field(min_length=1, max_length=2000)
+    event: Literal["none", "notice"] = "none"  # "통지서를 받았어요" 버튼이면 notice
+    case_summary: str = Field(default="", max_length=3000)
+    timeline: list[TimelineIn] = Field(default_factory=list, max_length=50)
+    evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+
+
+class Citation(BaseModel):
+    id: str  # 조회 결과 안의 id (예: "law:형사소송법:제260조")
+    title: str  # 예: "형사소송법 제260조"
+    quote: str  # 조문에서 그대로 가져온 짧은 문장
+    url: str | None = None
+
+
+class Deadline(BaseModel):
+    name: str  # 예: "이의신청 관련 기한"
+    value: str  # 조문에 적힌 그대로 (예: "10일 이내")
+    source_id: str
+
+
+class AgentStep(BaseModel):
+    name: str
+    did: str
+    status: Literal["done", "skipped", "failed"] = "done"
+
+
+class CounselResponse(BaseModel):
+    stage: Stage
+    stage_label: str
+    reply: str  # 상담사가 하는 말 (짧게)
+    todo: list[str]  # 지금 할 일 (최대 3개)
+    deadlines: list[Deadline]  # 인용 확인을 통과한 것만
+    citations: list[Citation]  # 인용 확인을 통과한 것만
+    questions: list[str]  # 상담사가 더 물어볼 것
+    doc_hint: str | None  # 서류 초안 버튼에 보여줄 서류 이름
+    how_made: list[AgentStep]
+    removed_claims: int  # 인용 확인에서 빠진 근거·기한 수
+    disclaimer: str = DISCLAIMER

@@ -1,0 +1,217 @@
+"""법령 조회. 두 가지 방법 중 env 로 고른다: LAW_SOURCE=api | mcp
+
+- api: 법제처 Open API(law.go.kr/DRF)를 서버가 직접 부른다. 호출이 확인된 방법이라 기본값.
+- mcp: korean-law-mcp 를 `npx -y korean-law-mcp` 자식 프로세스(stdio)로 띄워 부른다.
+       도구 이름·응답 모양은 서버에서 tools/list 로 확인한 뒤 McpLawSource 를 맞춰야 한다.
+
+AI 는 여기서 받은 조문 원문 안의 문장만 인용할 수 있다 (citation_check 가 확인).
+검색어는 "형사소송법 제260조" 처럼 법령명+조문 형태로 받는다. 없는 조문이면 빈 결과.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+
+@dataclass(frozen=True)
+class Authority:
+    id: str  # 예: "law:형사소송법:제260조"
+    title: str  # 예: "형사소송법 제260조(재정신청)"
+    text: str  # 조문 원문
+    url: str | None = None
+
+
+class LawSource(Protocol):
+    async def search(self, query: str, limit: int = 3) -> list[Authority]: ...
+
+
+_REF = re.compile(r"^\s*(?P<law>[가-힣A-Za-z0-9·ㆍ\s]+?(?:법|법률|령|규칙))\s*제\s*(?P<no>\d+)\s*조(?:\s*의\s*(?P<sub>\d+))?\s*$")
+
+
+def parse_ref(query: str) -> tuple[str, int, int | None] | None:
+    m = _REF.match(query)
+    if not m:
+        return None
+    return " ".join(m.group("law").split()), int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
+
+
+def article_label(no: int, sub: int | None) -> str:
+    return f"제{no}조" + (f"의{sub}" if sub else "")
+
+
+def _as_list(x: Any) -> list:
+    if x is None:
+        return []
+    return x if isinstance(x, list) else [x]
+
+
+def _flatten_article(unit: dict) -> str:
+    """조문단위 → 조문내용 + 항내용 + 호내용 + 목내용 을 한 글로"""
+    parts: list[str] = []
+
+    def add(v: Any) -> None:
+        if isinstance(v, str) and v.strip():
+            parts.append(v.strip())
+        elif isinstance(v, list):  # 내용이 줄 목록으로 오는 경우
+            for x in v:
+                add(x)
+
+    add(unit.get("조문내용"))
+    for hang in _as_list(unit.get("항")):
+        add(hang.get("항내용"))
+        for ho in _as_list(hang.get("호")):
+            add(ho.get("호내용"))
+            for mok in _as_list(ho.get("목")):
+                add(mok.get("목내용"))
+    return "\n".join(parts)
+
+
+class LawGoKrSource:
+    """법제처 Open API 직접 호출.
+
+    확인된 것: lawSearch.do (OC, target=law, type=JSON, query)
+    아직 안 써 본 것: lawService.do 본문 조회. 응답 필드 이름(법령/조문/조문단위/조문번호/조문내용/항…)은
+    법제처 문서 기준으로 짰고, 서버에서 한 번 실제로 불러 보고 맞춰야 한다. (README '처음 확인할 것')
+    법령 본문은 공개 자료라 메모리에 캐시한다. 사용자 데이터는 여기 들어오지 않는다.
+    """
+
+    BASE = "http://www.law.go.kr/DRF"
+
+    def __init__(self, oc: str | None = None, client: httpx.AsyncClient | None = None) -> None:
+        self._oc = oc or os.environ["LAW_OC"]
+        self._client = client or httpx.AsyncClient(timeout=15)
+        self._mst_cache: dict[str, str | None] = {}
+        self._law_cache: dict[str, list[dict]] = {}
+
+    async def _find_mst(self, law_name: str) -> str | None:
+        if law_name in self._mst_cache:
+            return self._mst_cache[law_name]
+        r = await self._client.get(
+            f"{self.BASE}/lawSearch.do",
+            params={"OC": self._oc, "target": "law", "type": "JSON", "query": law_name},
+        )
+        r.raise_for_status()
+        laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+        mst = None
+        for it in laws:  # 이름이 정확히 같은 현행 법령
+            if (it.get("법령명한글") or "").replace(" ", "") == law_name.replace(" ", ""):
+                mst = str(it.get("법령일련번호") or "") or None
+                break
+        self._mst_cache[law_name] = mst
+        return mst
+
+    async def _articles(self, mst: str) -> list[dict]:
+        if mst not in self._law_cache:
+            r = await self._client.get(
+                f"{self.BASE}/lawService.do",
+                params={"OC": self._oc, "target": "law", "type": "JSON", "MST": mst},
+            )
+            r.raise_for_status()
+            units = _as_list(r.json().get("법령", {}).get("조문", {}).get("조문단위"))
+            self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
+        return self._law_cache[mst]
+
+    async def search(self, query: str, limit: int = 3) -> list[Authority]:
+        ref = parse_ref(query)
+        if ref is None:
+            return []
+        law, no, sub = ref
+        mst = await self._find_mst(law)
+        if not mst:
+            return []
+        for u in await self._articles(mst):
+            if str(u.get("조문번호")) != str(no):
+                continue
+            u_sub = u.get("조문가지번호")
+            if (str(u_sub) if u_sub else None) != (str(sub) if sub else None):
+                continue
+            label = article_label(no, sub)
+            title = f"{law} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
+            return [
+                Authority(
+                    id=f"law:{law}:{label}",
+                    title=title,
+                    text=_flatten_article(u),
+                    url=f"https://www.law.go.kr/법령/{law}/{label}",
+                )
+            ]
+        return []
+
+
+class McpLawSource:
+    """korean-law-mcp 를 stdio 자식 프로세스로 부른다. (요청마다 띄우면 느리니 서버 시작 때 한 번 띄우는 것을 권장)
+
+    도구 이름(tool_name)과 인자/응답 모양은 아직 미확인. 서버에서 tools/list 결과를 보고
+    tool_name, _args, _to_authorities 세 곳을 맞춘다.
+    """
+
+    def __init__(self, tool_name: str | None = None) -> None:
+        self._tool = tool_name or os.getenv("LAW_MCP_TOOL", "get_law_article")
+
+    def _args(self, law: str, label: str) -> dict:
+        return {"lawName": law, "article": label}  # TODO: 실제 도구 인자 이름으로
+
+    async def _call(self, args: dict) -> Any:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        cmd = shlex.split(os.getenv("LAW_MCP_COMMAND", "npx -y korean-law-mcp"))
+        params = StdioServerParameters(
+            command=cmd[0],
+            args=cmd[1:],
+            env={**os.environ, "LAW_OC": os.environ["LAW_OC"]},
+        )
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                res = await session.call_tool(self._tool, args)
+                if getattr(res, "structuredContent", None):
+                    return res.structuredContent
+                return "\n".join(getattr(c, "text", "") for c in res.content)
+
+    async def search(self, query: str, limit: int = 3) -> list[Authority]:
+        ref = parse_ref(query)
+        if ref is None:
+            return []
+        law, no, sub = ref
+        label = article_label(no, sub)
+        raw = await self._call(self._args(law, label))
+        return self._to_authorities(raw, law, label)[:limit]
+
+    @staticmethod
+    def _to_authorities(raw: Any, law: str, label: str) -> list[Authority]:
+        # TODO: 실제 응답 모양에 맞추기. 지금은 글(text)로 오면 그대로 조문 원문으로 본다.
+        text = raw if isinstance(raw, str) else (raw.get("text") or raw.get("조문내용") or "")
+        if not text.strip():
+            return []
+        return [Authority(id=f"law:{law}:{label}", title=f"{law} {label}", text=text)]
+
+
+class StaticLawSource:
+    """테스트·발표 리허설용. 미리 넣어 둔 조문에서 찾는다 (가상 데이터만)."""
+
+    def __init__(self, authorities: list[Authority]) -> None:
+        self._all = authorities
+
+    async def search(self, query: str, limit: int = 3) -> list[Authority]:
+        ref = parse_ref(query)
+        if ref:
+            law, no, sub = ref
+            key = f"law:{law}:{article_label(no, sub)}"
+            return [a for a in self._all if a.id == key][:limit]
+        words = [w for w in query.split() if w]
+        return [a for a in self._all if any(w in a.title or w in a.text for w in words)][:limit]
+
+
+def make_law_source(kind: str | None = None) -> LawSource:
+    name = (kind or os.getenv("LAW_SOURCE", "api")).lower()
+    if name == "api":
+        return LawGoKrSource()
+    if name == "mcp":
+        return McpLawSource()
+    raise ValueError(f"LAW_SOURCE 는 api 또는 mcp 여야 해요 (지금: {name})")

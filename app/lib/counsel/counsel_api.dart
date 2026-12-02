@@ -1,0 +1,159 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../data/models.dart';
+
+/// 서버 주소. 실행할 때 --dart-define=API_BASE=https://... 로 바꾼다.
+/// 안드로이드 에뮬레이터에서 내 PC 서버는 10.0.2.2
+const String kApiBase =
+    String.fromEnvironment('API_BASE', defaultValue: 'http://10.0.2.2:8000');
+
+class CounselRequest {
+  CounselRequest({
+    required this.stage,
+    required this.message,
+    this.notice = false,
+    this.caseSummary = '',
+    this.timeline = const [],
+    this.evidence = const [],
+    this.history = const [],
+  });
+
+  final CaseStage stage;
+  final String message; // 이미 가린 글
+  final bool notice;
+  final String caseSummary; // 이미 가린 글
+  final List<TimelineEvent> timeline; // 내용은 이미 가린 글
+  final List<EvidenceItem> evidence;
+  final List<(String role, String text)> history; // 이미 가린 글
+
+  Map<String, Object?> toJson() => {
+        'stage': stage.name,
+        'message': message,
+        'event': notice ? 'notice' : 'none',
+        'case_summary': caseSummary,
+        'timeline': [
+          for (final t in timeline)
+            {
+              'date': t.date?.toIso8601String().substring(0, 10),
+              'content': t.content,
+              'planned': t.planned,
+            }
+        ],
+        'evidence': [
+          for (final e in evidence) {'label': e.label, 'have': e.have}
+        ],
+        'history': [
+          for (final h in history) {'role': h.$1, 'text': h.$2}
+        ],
+      };
+}
+
+class Citation {
+  Citation(this.title, this.quote, this.url);
+  final String title;
+  final String quote;
+  final String? url;
+}
+
+class Deadline {
+  Deadline(this.name, this.value);
+  final String name;
+  final String value;
+}
+
+class AgentStep {
+  AgentStep(this.name, this.did, this.status);
+  final String name;
+  final String did;
+  final String status;
+}
+
+class CounselAnswer {
+  CounselAnswer({
+    required this.stageLabel,
+    required this.reply,
+    required this.todo,
+    required this.deadlines,
+    required this.citations,
+    required this.questions,
+    required this.docHint,
+    required this.howMade,
+    required this.disclaimer,
+  });
+
+  final String stageLabel;
+  final String reply;
+  final List<String> todo;
+  final List<Deadline> deadlines;
+  final List<Citation> citations;
+  final List<String> questions;
+  final String? docHint;
+  final List<AgentStep> howMade;
+  final String disclaimer;
+
+  factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
+        stageLabel: j['stage_label'] as String,
+        reply: j['reply'] as String,
+        todo: (j['todo'] as List).cast<String>(),
+        deadlines: [
+          for (final d in j['deadlines'] as List)
+            Deadline(d['name'] as String, d['value'] as String)
+        ],
+        citations: [
+          for (final c in j['citations'] as List)
+            Citation(c['title'] as String, c['quote'] as String,
+                c['url'] as String?)
+        ],
+        questions: (j['questions'] as List).cast<String>(),
+        docHint: j['doc_hint'] as String?,
+        howMade: [
+          for (final s in j['how_made'] as List)
+            AgentStep(
+                s['name'] as String, s['did'] as String, s['status'] as String)
+        ],
+        disclaimer: j['disclaimer'] as String,
+      );
+}
+
+class CounselApiException implements Exception {
+  CounselApiException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class CounselApi {
+  CounselApi({http.Client? client, String? baseUrl})
+      : _client = client ?? http.Client(),
+        _base = baseUrl ?? kApiBase;
+
+  final http.Client _client;
+  final String _base;
+
+  Future<CounselAnswer> ask(CounselRequest req) async {
+    final http.Response res;
+    try {
+      res = await _client
+          .post(
+            Uri.parse('$_base/counsel'),
+            headers: {'Content-Type': 'application/json; charset=utf-8'},
+            body: jsonEncode(req.toJson()),
+          )
+          .timeout(const Duration(seconds: 120));
+    } catch (_) {
+      throw CounselApiException('서버에 연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.');
+    }
+    final body = utf8.decode(res.bodyBytes);
+    if (res.statusCode != 200) {
+      String msg = '확인 중 문제가 생겼어요 (${res.statusCode}).';
+      try {
+        final d = jsonDecode(body)['detail'];
+        if (d is String) msg = d;
+      } catch (_) {}
+      throw CounselApiException(msg);
+    }
+    return CounselAnswer.fromJson(jsonDecode(body) as Map<String, dynamic>);
+  }
+}

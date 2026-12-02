@@ -1,0 +1,12 @@
+# /etc/caddy/Caddyfile
+# 도메인이 없으면 공개 IP 로 만든 sslip.io 주소를 쓰면 https 인증서가 자동으로 나온다.
+# 예: 공개 IP 가 129.154.1.2 이면 → 129-154-1-2.sslip.io
+129-154-1-2.sslip.io {
+    reverse_proxy 127.0.0.1:8000
+    request_body {
+        max_size 64KB
+    }
+    log {
+        output discard
+    }
+}

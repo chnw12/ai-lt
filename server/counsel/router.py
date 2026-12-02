@@ -1,0 +1,34 @@
+"""POST /counsel. 서버는 아무것도 저장하지 않고, 요청 본문을 로그에 남기지 않는다."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from .law_source import LawSource
+from .llm import LLMRefused, StructuredLLM
+from .pipeline import run_counsel
+from .schemas import CounselRequest, CounselResponse
+
+router = APIRouter(tags=["counsel"])
+
+
+# main.py 에서 app.dependency_overrides 로 실제 객체를 끼운다 (README 참고)
+def get_llm() -> StructuredLLM:
+    raise RuntimeError("get_llm 이 연결되지 않았어요")
+
+
+def get_law_source() -> LawSource:
+    raise RuntimeError("get_law_source 가 연결되지 않았어요")
+
+
+@router.post("/counsel", response_model=CounselResponse)
+async def counsel(
+    req: CounselRequest,
+    llm: StructuredLLM = Depends(get_llm),
+    laws: LawSource = Depends(get_law_source),
+) -> CounselResponse:
+    try:
+        return await run_counsel(req, llm, laws)
+    except LLMRefused:
+        raise HTTPException(status_code=502, detail="AI 가 이번 질문에 답하지 않았어요. 문장을 바꿔 다시 시도해 주세요.")
+    except Exception as e:  # 사용자 글이 오류 메시지에 섞여 나가지 않게 종류만 알린다
+        raise HTTPException(status_code=500, detail=f"상담 처리 중 문제가 생겼어요 ({type(e).__name__})") from None
