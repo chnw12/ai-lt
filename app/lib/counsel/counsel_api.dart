@@ -5,9 +5,10 @@ import 'package:http/http.dart' as http;
 import '../data/models.dart';
 
 /// 서버 주소. 실행할 때 --dart-define=API_BASE=https://... 로 바꾼다.
-/// 안드로이드 에뮬레이터에서 내 PC 서버는 10.0.2.2
+/// 기본은 오라클 서버. 내 PC 서버로 시험할 때: --dart-define=API_BASE=http://10.0.2.2:8000
 const String kApiBase =
-    String.fromEnvironment('API_BASE', defaultValue: 'http://10.0.2.2:8000');
+    String.fromEnvironment('API_BASE',
+        defaultValue: 'https://168-107-3-79.sslip.io');
 
 class CounselRequest {
   CounselRequest({
