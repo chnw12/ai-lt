@@ -210,3 +210,21 @@ def test_gongsocheong_appeal_deadline_is_kept():
          "sentence": "검사의 불기소처분에 불복하는 고소인이나 고발인은 「형사소송법」 제258조제1항에 따른 통지를 받은 날부터 30일 이내에"},
     ], "", [])
     assert [d.value for d in res.deadlines] == ["30일 이내"]
+
+
+def test_repealed_article_from_ai_is_renamed():
+    """AI 가 폐지된 '검찰청법 제10조' 를 골라도 공소청법 제57조로 바꿔 조회한다."""
+    class OldLawLLM(FakeLLM):
+        async def ask(self, system, user, schema, max_tokens=4000):
+            if schema is IntakeOut:
+                return IntakeOut(summary="불기소 통지", event_type="불기소 통지 받음",
+                                 search_queries=["검찰청법 제10조"], missing_info=[])
+            return self.draft
+
+    app = FastAPI()
+    app.include_router(counsel_router)
+    app.dependency_overrides[get_llm] = lambda: OldLawLLM(GOOD)
+    app.dependency_overrides[get_law_source] = lambda: StaticLawSource([A4])
+    body = TestClient(app).post("/counsel", json={"stage": "prosecution", "message": "질문"}).json()
+    step = next(s for s in body["how_made"] if s["name"] == "법령·판례 조회")
+    assert "검찰청법" not in step["did"]
