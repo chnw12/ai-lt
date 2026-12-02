@@ -124,3 +124,30 @@ def test_gemini_bad_request_is_not_retried(monkeypatch):
     with pytest.raises(errors.ClientError):
         asyncio.run(g.ask("s", "u", IntakeOut))
     assert len(calls) == 1
+
+
+def test_exact_law_name_found_on_later_page():
+    """'검찰청법' 검색 때 비슷한 이름의 대통령령이 먼저 나오고, 진짜 법은 둘째 쪽에 있는 경우"""
+    pages = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("lawSearch.do"):
+            page = int(req.url.params["page"])
+            pages.append(page)
+            assert req.url.params["display"] == "100"
+            if page == 1:
+                junk = [{"법령명한글": f"검찰청법 일부개정법률 시행일 규정 {i}", "법령일련번호": str(i)} for i in range(100)]
+                return httpx.Response(200, json={"LawSearch": {"law": junk}})
+            return httpx.Response(200, json={"LawSearch": {"law": [
+                {"법령명한글": "검찰청법", "법령일련번호": "111", "현행연혁코드": "연혁"},
+                {"법령명한글": "검찰청법", "법령일련번호": "222", "현행연혁코드": "현행"},
+            ]}})
+        assert req.url.params["MST"] == "222"
+        return httpx.Response(200, json={"법령": {"조문": {"조문단위": [
+            {"조문번호": "10", "조문여부": "조문", "조문제목": "항고 및 재항고", "조문내용": "제10조(항고 및 재항고) 가짜 내용"},
+        ]}}})
+
+    src = LawGoKrSource(oc="test-oc", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    a = asyncio.run(src.search("검찰청법 제10조"))
+    assert a[0].title == "검찰청법 제10조(항고 및 재항고)"
+    assert pages == [1, 2]

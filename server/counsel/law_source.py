@@ -89,18 +89,26 @@ class LawGoKrSource:
         self._law_cache: dict[str, list[dict]] = {}
 
     async def _find_mst(self, law_name: str) -> str | None:
+        """법령 이름이 정확히 같은 현행 법령의 일련번호.
+        "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다."""
         if law_name in self._mst_cache:
             return self._mst_cache[law_name]
-        r = await self._client.get(
-            f"{self.BASE}/lawSearch.do",
-            params={"OC": self._oc, "target": "law", "type": "JSON", "query": law_name},
-        )
-        r.raise_for_status()
-        laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+        want = law_name.replace(" ", "")
         mst = None
-        for it in laws:  # 이름이 정확히 같은 현행 법령
-            if (it.get("법령명한글") or "").replace(" ", "") == law_name.replace(" ", ""):
-                mst = str(it.get("법령일련번호") or "") or None
+        for page in range(1, 4):
+            r = await self._client.get(
+                f"{self.BASE}/lawSearch.do",
+                params={"OC": self._oc, "target": "law", "type": "JSON", "query": law_name,
+                        "display": 100, "page": page},
+            )
+            r.raise_for_status()
+            laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+            exact = [it for it in laws if (it.get("법령명한글") or "").replace(" ", "") == want]
+            current = [it for it in exact if it.get("현행연혁코드", "현행") == "현행"] or exact
+            if current:
+                mst = str(current[0].get("법령일련번호") or "") or None
+                break
+            if len(laws) < 100:
                 break
         self._mst_cache[law_name] = mst
         return mst
