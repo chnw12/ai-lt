@@ -1,15 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../counsel/counsel_api.dart';
+import '../counsel/redactor.dart';
 import '../docs/doc_templates.dart';
+import '../guide/guide_api.dart';
+import '../summary/pdf_export.dart';
 import '../ui/pixel.dart';
 
 /// 서류 초안 만들기 (목업 7번, Doc-Draft.dc.html)
 /// ① 서류 고르기 → ② 상담에서 가져온 내용 확인 + 못 들은 것만 질문 → ③ 초안 → 완료
-/// 지금은 기기 안에서 양식 틀만 채운다 (서버 전송 없음). AI 작성·교차검토는 5주차에 연결.
+/// 처음엔 기기 안에서 양식 틀만 채운다. 5주차: 사용자가 원하면 "AI로 문장 다듬기"(서버 /draft)와 PDF 저장. 교차검토는 나중에.
 class DocDraftScreen extends StatefulWidget {
-  const DocDraftScreen({super.key, required this.facts, this.notice = false, this.initial});
+  const DocDraftScreen(
+      {super.key, required this.facts, this.notice = false, this.initial, this.api, this.share});
   final DocFacts facts;
+  final GuideApi? api; // 5주차: AI 문장 다듬기
+  final Future<void> Function(List<int> bytes, String name)? share; // 테스트용
   final bool notice; // 불송치 등 통지서를 받은 상태
   final DocKind? initial;
 
@@ -29,6 +36,9 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   bool _showWhy = false;
   bool _copied = false;
   final _text = TextEditingController();
+  bool _aiBusy = false;
+  bool _aiUsed = false;
+  String? _aiNote;
 
   @override
   void initState() {
@@ -48,6 +58,8 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   List<DocPara> get _paras => buildDraft(_doc, widget.facts, _ans);
 
   void _make() => setState(() {
+        _aiUsed = false;
+        _aiNote = null;
         _step = _S.draft;
         _editing = false;
         _edited = false;
@@ -72,8 +84,99 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
     });
   }
 
-  void _pdf() => ScaffoldMessenger.of(context)
-      .showSnackBar(const SnackBar(content: Text('PDF 내려받기는 5주차에 붙여요. 지금은 "글 복사"로 옮겨 쓸 수 있어요.')));
+  /// 5주차: 지금 글(고친 글 포함)을 PDF 로. 노란 칸 [ ] 은 그대로 남는다.
+  Future<void> _pdf() async {
+    final lines = _text.text.split('\n');
+    final body = lines.skip(1).join('\n').trim().split(RegExp(r'\n\s*\n'));
+    try {
+      final bytes = await buildPdf(
+        font: await loadPdfFont(),
+        title: _doc.title,
+        document: true,
+        sections: [PdfSection('', body)],
+      );
+      final name = pdfFileName(_doc.label.split(' ').first);
+      if (widget.share != null) {
+        await widget.share!(bytes, name);
+      } else {
+        await sharePdf(bytes, name);
+      }
+      if (mounted) setState(() => _step = _S.done);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('PDF를 만들지 못했어요. "글 복사"로 옮겨 써 주세요. ($e)')));
+    }
+  }
+
+  /// 5주차: AI 에 보낼 재료 (기기에서 먼저 가림). 이름·사건번호는 보내지 않는다.
+  List<String> _aiFacts() {
+    final r = Redactor();
+    final f = widget.facts;
+    String d(DateTime t) => '${t.year}-${t.month}-${t.day}';
+    return [
+      for (final t in f.timeline.where((t) => !t.planned))
+        r.redact('${t.date == null ? '' : '${d(t.date!)} '}${t.content}').text,
+      if (f.timeline.isEmpty && f.summary.trim().isNotEmpty) r.redact(f.summary).text,
+      for (final x in f.saidInCounsel) r.redact(x).text,
+      for (final e in _ans.entries)
+        for (final v in e.value) '질문 답: $v',
+      if (f.evidence.isNotEmpty)
+        '증거: ${f.evidence.map((e) => r.redact(e.label).text + (e.have ? '' : '(아직 없음)')).join(', ')}',
+    ].where((x) => x.trim().isNotEmpty).take(40).toList();
+  }
+
+  Future<void> _polish() async {
+    final facts = _aiFacts();
+    if (facts.isEmpty) {
+      setState(() => _aiNote = '보낼 내용이 없어요. 상담에서 이야기하거나 사건 기록을 먼저 적어 주세요.');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('AI에 이렇게 보낼게요'),
+        content: SingleChildScrollView(
+          child: Text(
+              '${facts.map((f) => '· $f').join('\n')}\n\n이름·연락처·계좌는 ■■■ 로 가렸어요. 이름·사건번호는 보내지 않아요.',
+              style: const TextStyle(fontSize: 13, height: 1.5)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('그만두기')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('보내기')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _aiBusy = true;
+      _aiNote = null;
+    });
+    try {
+      final res = await (widget.api ?? GuideApi())
+          .draft(_doc.name, facts, amount: widget.facts.amount);
+      final paras = _paras;
+      final headN = _doc == DocKind.statement ? 2 : 3;
+      final head = paras.take(headN).map((p) => p.plain);
+      final end = paras.skip(paras.length - 2).map((p) => p.plain);
+      final extra = _doc == DocKind.plea ? ['존경하는 재판장님께'] : const <String>[];
+      if (!mounted) return;
+      setState(() {
+        _text.text = '${_doc.title}\n\n${[...head, ...extra, ...res.paragraphs, ...end].join('\n\n')}';
+        _edited = true;
+        _aiUsed = true;
+        _checked = false;
+        _aiNote = [
+          'AI가 문장을 다듬었어요. 상담·기록에 없던 내용이 들어갔는지 꼭 읽어 보세요.',
+          ...res.notes,
+        ].join('\n');
+      });
+    } on CounselApiException catch (e) {
+      if (mounted) setState(() => _aiNote = '${e.message}\n지금 초안은 그대로 써도 돼요.');
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
+  }
 
   String get _stepLabel => switch (_step) {
         _S.pick => '1/3 고르기',
@@ -290,7 +393,8 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
                       const TextStyle(fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.bold)),
               const SizedBox(height: 14),
               if (_edited)
-                Text(_text.text, style: const TextStyle(fontSize: 13, height: 1.75))
+                Text.rich(TextSpan(children: _editedSpans()),
+                    style: const TextStyle(fontSize: 13, height: 1.75, color: Px.ink))
               else
                 for (final p in _paras)
                   Padding(
@@ -324,6 +428,23 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           ),
         ],
         const SizedBox(height: 10),
+        if (!_editing)
+          PixelButton(
+            onTap: _aiBusy ? null : _polish,
+            color: Px.blueSoft,
+            minHeight: 44,
+            shadow: 0,
+            alignment: Alignment.center,
+            child: Text(
+                _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
+                style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
+          ),
+        if (_aiNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(_aiNote!, style: const TextStyle(fontSize: 12, color: Px.red, height: 1.5)),
+          ),
+        const SizedBox(height: 10),
         PixelButton(
           onTap: () => setState(() => _editing = !_editing),
           minHeight: 44,
@@ -339,13 +460,29 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
             child: Text(
               '· 상담에서 내가 적은 말과 "내 사건 기록"에 저장한 내용만 썼어요. 없는 사실은 넣지 않아요.\n'
-              '· 지금은 이 기기 안에서 양식 틀에 채웠어요. 서버나 AI로 보내지 않았어요.\n'
+              '· 처음 초안은 이 기기 안에서 양식 틀에 채웠어요. 서버나 AI로 보내지 않았어요.\n'
+              '· "AI로 문장 다듬기"를 누르면 가린 재료만 보내고, 보낸 재료에 없던 숫자는 [확인 필요]로 바꿔요.\n'
               '· 기한은 넣지 않았어요. 기한은 상담 답변의 법령 조회 값으로 확인해 주세요.\n'
-              '· AI가 문장을 다듬고 교차검토(말하지 않은 사실·부풀린 표현 찾기)하는 건 다음 단계에서 붙여요.',
+              '· 다른 AI가 한 번 더 살펴보는 교차검토는 나중에 붙일 예정이에요.',
               style: TextStyle(fontSize: 12, height: 1.6),
             ),
           ),
       ];
+
+  /// 고친 글·AI 글 보기: 맨 위 제목 줄은 빼고, [ ] 빈칸은 노란 칸으로
+  List<InlineSpan> _editedSpans() {
+    var t = _text.text;
+    if (t.startsWith('${_doc.title}\n')) t = t.substring(_doc.title.length).trimLeft();
+    final out = <InlineSpan>[];
+    t.splitMapJoin(RegExp(r'\[[^\]\n]*\]'), onMatch: (m) {
+      out.add(_span(Seg(m.group(0)!, SegKind.blank)));
+      return '';
+    }, onNonMatch: (x) {
+      out.add(TextSpan(text: x));
+      return '';
+    });
+    return out;
+  }
 
   InlineSpan _span(Seg s) => switch (s.kind) {
         SegKind.plain => TextSpan(text: s.text),
@@ -381,8 +518,16 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             Text(_copied ? '${_doc.label} 글을 복사했어요' : '${_doc.label} 초안을 만들었어요',
                 style: const TextStyle(fontFamily: Px.title, fontSize: 20)),
             const SizedBox(height: 6),
-            const Text('메모장이나 한글 문서에 붙여 넣어 마무리해 주세요. 원본은 이 기기 밖으로 나가지 않았어요.',
-                style: TextStyle(fontSize: 13, color: Px.sub)),
+            Text(
+                _copied
+                    ? '메모장이나 한글 문서에 붙여 넣어 마무리해 주세요.'
+                    : 'PDF는 고른 곳에 저장됐어요. 노란 칸은 인쇄한 뒤 손으로 채워도 돼요.',
+                style: const TextStyle(fontSize: 13, color: Px.sub)),
+            Text(
+                _aiUsed
+                    ? 'AI로 다듬을 때 가린 재료만 보냈고, 서버에는 남기지 않아요.'
+                    : '원본은 이 기기 밖으로 나가지 않았어요.',
+                style: const TextStyle(fontSize: 12, color: Px.sub)),
           ]),
         ),
         const SizedBox(height: 12),
