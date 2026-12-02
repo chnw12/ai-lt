@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Protocol, TypeVar
 
@@ -15,6 +16,13 @@ T = TypeVar("T", bound=BaseModel)
 
 class LLMRefused(RuntimeError):
     pass
+
+
+class LLMBusy(RuntimeError):
+    """AI 사용량 한도(429)나 일시 과부하(5xx). 잠시 뒤 다시 하면 되는 오류."""
+
+
+RETRY_WAITS = (2.0, 6.0)  # 두 번까지 다시 시도
 
 
 class StructuredLLM(Protocol):
@@ -28,21 +36,30 @@ class GeminiLLM:
         from google import genai
 
         self._client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-        self._model = model or os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+        self._model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     async def ask(self, system: str, user: str, schema: type[T], max_tokens: int = 4000) -> T:
-        from google.genai import types
+        from google.genai import errors, types
 
-        resp = await self._client.aio.models.generate_content(
-            model=self._model,
-            contents=user,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                response_schema=schema,
-                max_output_tokens=max_tokens,
-            ),
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            response_schema=schema,
+            max_output_tokens=max_tokens,
         )
+        for attempt in range(len(RETRY_WAITS) + 1):
+            try:
+                resp = await self._client.aio.models.generate_content(
+                    model=self._model, contents=user, config=config
+                )
+                break
+            except errors.APIError as e:
+                busy = e.code == 429 or (e.code or 0) >= 500
+                if not busy:
+                    raise
+                if attempt == len(RETRY_WAITS):
+                    raise LLMBusy(f"AI 서버 응답 {e.code}") from None
+                await asyncio.sleep(RETRY_WAITS[attempt])
         parsed = resp.parsed
         if isinstance(parsed, schema):
             return parsed

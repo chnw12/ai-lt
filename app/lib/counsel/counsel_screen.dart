@@ -82,6 +82,11 @@ class _CounselScreenState extends State<CounselScreen> {
 
   void _say(String text) {
     setState(() => _log.add(_Msg(true, text)));
+    _scrollToEnd();
+  }
+
+  /// 새 카드(상담 메모, 확인 중, 답변)가 생기면 화면 아래로 내려서 버튼이 보이게 한다.
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -100,6 +105,7 @@ class _CounselScreenState extends State<CounselScreen> {
       _preview = _redactor.redact(_pending);
       _step = _Step.confirm;
     });
+    _scrollToEnd();
   }
 
   Future<CounselRequest> _buildRequest(String message) async {
@@ -146,6 +152,7 @@ class _CounselScreenState extends State<CounselScreen> {
       _error = null;
       _showHow = false;
     });
+    _scrollToEnd();
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 1500), (t) {
       if (_done < _agents.length - 1) setState(() => _done++);
@@ -160,6 +167,7 @@ class _CounselScreenState extends State<CounselScreen> {
         _pending = '';
         _notice = false;
       });
+      _scrollToEnd();
     } on CounselApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -363,7 +371,7 @@ class _CounselScreenState extends State<CounselScreen> {
   Widget _answerCard(CounselAnswer a) => _Panel(
         title: null,
         children: [
-          Row(children: [
+          Wrap(crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 4, children: [
             const Text('지금 위치 ', style: TextStyle(color: Colors.black54)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

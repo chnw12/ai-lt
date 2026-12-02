@@ -8,7 +8,7 @@ counsel/             1:1 상담 모듈
   law_source.py      법령 조회 (LAW_SOURCE=api | mcp)
   citation_check.py  인용 확인 (코드로 검사)
   redact.py          한 번 더 가리기
-tests/               테스트 23개 (가짜 AI·가짜 법제처 응답, 실제 호출 없음)
+tests/               테스트 29개 (가짜 AI·가짜 법제처 응답, 실제 호출 없음)
 deploy/              systemd, Caddy 예시
 .env.example         비밀값 자리 (.env 로 복사해서 채움, 커밋 금지)
 ```
@@ -30,7 +30,7 @@ python -m venv .venv
 .venv\Scripts\activate          # Mac/리눅스: source .venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env          # 값 채우기 (Mac/리눅스: cp)
-pytest                          # 23개 통과
+pytest                          # 29개 통과
 uvicorn main:app --reload
 ```
 브라우저에서 http://127.0.0.1:8000/health → `{"ok": true, ...}`
@@ -43,7 +43,7 @@ uvicorn main:app --reload
    필드 이름이 다르면 `law_source.py` 의 `LawGoKrSource` 만 고치면 돼요.
 2. **기본 조문 번호**: `pipeline.py` 의 `BASE_QUERIES` (예: 형사소송법 제245조의7 이의신청, 소송촉진법 제25조 배상명령). 출발점일 뿐이고 글은 법제처 원문을 쓰지만, 번호가 맞는지 한 번 봐 주세요.
 3. **MCP 로 바꿀 때** (`LAW_SOURCE=mcp`): `npx @modelcontextprotocol/inspector npx -y korean-law-mcp` 로 도구 이름과 인자를 확인한 뒤 `McpLawSource` 의 `tool_name`, `_args`, `_to_authorities` 를 맞춰요. 지금 기본은 확인된 법제처 직접 호출(`api`)이에요.
-4. **Gemini 모델 이름**: `GEMINI_MODEL` 기본값 `gemini-flash-latest`. AI Studio 에서 쓸 수 있는 이름으로 바꿔도 돼요.
+4. **Gemini 모델 이름**: `GEMINI_MODEL` 기본값 `gemini-3.5-flash-lite` (12/2 오라클 서버에서 실제 상담 응답 확인). `gemini-flash-latest` 는 500 오류가 났어요.
 
 ## Gemini 무료 사용량 쓸 때 주의
 무료 등급은 보낸 내용이 Google 서비스 개선에 쓰일 수 있어요. 그래서 가리기를 두 번(앱, 서버) 하고,

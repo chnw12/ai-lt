@@ -53,6 +53,7 @@ class DeadlineOut(BaseModel):
     name: str
     value: str
     source_id: str
+    sentence: str = Field(description="value 가 들어 있는 조문 문장을 원문 그대로")
 
 
 class DraftOut(BaseModel):
@@ -73,7 +74,10 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
 규칙:
 1. 법률 자문이 아니라 절차 정보 안내다. 사건 결과(처벌, 돈을 돌려받는지)를 단정하지 마라.
 2. 근거(citations)는 아래 '조회된 조문' 목록의 id 만 쓰고, quote 는 그 조문 원문에서 그대로 복사한 짧은 문장이어야 한다.
-3. 기한(deadlines)은 조회된 조문 원문에 적힌 글자를 그대로 value 에 넣는다(예: "10일 이내"). 조문에 없으면 기한을 쓰지 마라. 계산하거나 지어내지 마라.
+3. 기한(deadlines)은 '피해자(사용자)가 직접 해야 하는 일'의 기한만 넣는다(예: 이의신청, 항고, 배상명령 신청).
+   경찰·검사·법원이 지켜야 하는 기한(통지 기한 등)은 넣지 마라.
+   value 는 조문에 적힌 글자 그대로(예: "3개월 이내"), sentence 는 그 기한이 들어 있는 조문 문장을 원문 그대로 복사한다.
+   조문에 없으면 기한을 쓰지 마라. 계산하거나 지어내지 마라.
 4. 목록에 없는 법 조문 번호를 reply·todo 에 쓰지 마라.
 5. todo 는 지금 바로 할 수 있는 일 3개, 한 줄씩.
 6. 모르는 것은 questions 에 최대 2개로 묻는다."""
@@ -138,10 +142,13 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         except Exception:  # 조회 실패를 AI 기억으로 대신하지 않는다
             lookup_failed = True
     auth_list = list(auths.values())[:8]
+    found_ids = {a.id.split(":", 2)[1] + " " + a.id.split(":", 2)[2] for a in auth_list}
+    not_found = [q for q in queries if q not in found_ids and " ".join(q.split()) not in found_ids]
     steps.append(
         AgentStep(
             name="법령·판례 조회",
-            did=f"조문 {len(queries)}개를 찾아 {len(auth_list)}개 원문 확인 (사건 내용은 보내지 않음)",
+            did=f"조문 {len(queries)}개를 찾아 {len(auth_list)}개 원문 확인 (사건 내용은 보내지 않음)"
+            + (f". 못 찾음: {', '.join(not_found)}" if not_found else ""),
             status="failed" if lookup_failed and not auth_list else "done",
         )
     )

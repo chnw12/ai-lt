@@ -4,27 +4,15 @@
 (안드로이드 Keystore / iOS Keychain)에 있어요. 서버로는 아무것도 보내지 않아요.
 증거는 원본 파일 없이 "이름·메모·있음/없음"만 적어요 (설계 문서 권고).
 
-## 처음 만들 때 (저장소가 비어 있으니 한 번만)
+## 처음 만들 때 (한 번만)
+Windows 에서 `app` 폴더로 가서:
 ```
-flutter create --org kr.ac.daelim --project-name ai_lt app_tmp   # 안드로이드·iOS 폴더 만들기
+powershell -ExecutionPolicy Bypass -File .\setup_app.ps1
 ```
-그다음 `app_tmp/` 안의 `android/`, `ios/` 등 폴더를 이 `app/` 으로 옮기고, `lib/`, `test/`, `pubspec.yaml` 은 이 폴더 것을 그대로 쓴다.
-(`flutter create` 가 만든 `lib/main.dart`, `test/widget_test.dart` 는 버림)
+`flutter create` 로 android/ios 폴더를 만들고, 아래 3~4번(minSdk 23, 인터넷 권한, 백업 끄기)까지 자동으로 고친 뒤 `flutter pub get`, `flutter test` 를 돌려요.
+만들어진 `android/`, `ios/` 폴더는 커밋해 주세요.
 
-1. `pubspec.yaml` 은 이미 필요한 패키지가 들어 있음
-2. (참고) 따로 붙일 때 필요한 패키지
-
-```yaml
-dependencies:
-  sqflite_sqlcipher: ^3.1.0
-  sqflite_common: ^2.5.0
-  flutter_secure_storage: ^9.2.0
-  path: ^1.9.0
-  http: ^1.2.0
-
-dev_dependencies:
-  sqflite_common_ffi: ^2.3.0
-```
+손으로 할 때: `flutter create --org kr.ac.daelim --project-name ai_lt --platforms android,ios 임시폴더` 후 `android/`, `ios/` 만 이 폴더로 옮기고 아래 3~4번을 직접 고쳐요.
 
 3. `app/android/app/build.gradle` 에서 `minSdkVersion` 이 23 이상인지 확인
 4. `app/android/app/src/main/AndroidManifest.xml` 의 `<application` 에 백업 끄기 추가
@@ -44,8 +32,8 @@ import 'package:ai_lt/case_feature_entry.dart';
 cd app
 flutter pub get
 flutter test
-flutter run --dart-define=API_BASE=http://10.0.2.2:8000     # 에뮬레이터 → 내 PC 서버
-# 오라클 서버면 API_BASE=https://서버주소
+flutter run                                                  # 기본: 오라클 서버 https://168-107-3-79.sslip.io
+flutter run --dart-define=API_BASE=http://10.0.2.2:8000      # 에뮬레이터 → 내 PC 서버로 시험
 ```
 
 ## 파일

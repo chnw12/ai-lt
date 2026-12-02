@@ -49,7 +49,8 @@ GOOD = DraftOut(
     reply="통지서를 받으셨군요. 형사소송법 제245조의7에 따라 이의신청을 할 수 있어요.",
     todo=["통지서의 불송치 이유 확인하기", "이의신청서를 낼 곳 확인하기", "추가 증거 정리하기", "넷째 할 일"],
     citations=[{"id": A1.id, "quote": "10일 이내에 이의를 신청할 수 있다"}],
-    deadlines=[{"name": "이의신청 기한", "value": "10일 이내", "source_id": A1.id}],
+    deadlines=[{"name": "이의신청 기한", "value": "10일 이내", "source_id": A1.id,
+                "sentence": "고소인은 통지를 받은 날부터 10일 이내에 이의를 신청할 수 있다."}],
     questions=["통지서를 받은 날짜가 언제예요?"],
 )
 
@@ -98,14 +99,15 @@ def test_made_up_citation_and_deadline_are_removed():
         todo=["할 일"],
         citations=[{"id": "law:없는법:제1조", "quote": "아무 말"},
                    {"id": A2.id, "quote": "조문에 없는 문장"}],
-        deadlines=[{"name": "기한", "value": "30일 이내", "source_id": A1.id},
-                   {"name": "기한", "value": "7일", "source_id": "law:없는법:제1조"}],
+        deadlines=[{"name": "기한", "value": "30일 이내", "source_id": A1.id, "sentence": "30일 이내"},
+                   {"name": "기한", "value": "7일", "source_id": "law:없는법:제1조", "sentence": "7일"},
+                   {"name": "기한", "value": "10일 이내", "source_id": A1.id, "sentence": ""}],
         questions=[],
     )
     client, _ = make_client(bad)
     body = client.post("/counsel", json={"stage": "trial", "message": "재판 중이에요"}).json()
     assert body["citations"] == [] and body["deadlines"] == []
-    assert "제999조" not in body["reply"] and "관련 법령" in body["reply"]
+    assert "제999조" not in body["reply"] and "관련 법령에 따라" in body["reply"]
     assert "무조건" not in body["reply"]
     assert body["removed_claims"] >= 5
 
@@ -147,3 +149,48 @@ def test_redact_does_not_hide_dates_or_money(raw):
 def test_redact_number_followed_by_korean():
     assert redact("010-1234-5678로 연락")[0] == f"{MASK}로 연락"
     assert redact("2026형제12345호")[0] == f"{MASK}호"
+
+
+A3 = Authority(
+    id="law:형사소송법:제245조의6",
+    title="형사소송법 제245조의6(고소인등에 대한 송부통지)",
+    text="사법경찰관은 송부한 날부터 7일 이내에 서면으로 고소인등에게 그 이유를 통지하여야 한다.",
+)
+
+
+def test_agency_deadline_is_not_shown_as_user_deadline():
+    res = check([A3, A1], [], [
+        {"name": "송부통지 기한", "value": "7일 이내", "source_id": A3.id,
+         "sentence": "사법경찰관은 송부한 날부터 7일 이내에 서면으로 고소인등에게 그 이유를 통지하여야 한다."},
+        {"name": "이의신청 기한", "value": "10일 이내", "source_id": A1.id,
+         "sentence": "고소인은 통지를 받은 날부터 10일 이내에 이의를 신청할 수 있다."},
+    ], "", [])
+    assert [d.value for d in res.deadlines] == ["10일 이내"]
+    assert res.removed == 1
+
+
+def test_unknown_article_particle_is_fixed():
+    res = check([], [], [], "형법 제999조는 없어요. 민법 제1조를 보세요.", [])
+    assert res.reply == "관련 법령은 없어요. 관련 법령을 보세요."
+
+
+def test_not_found_articles_are_listed():
+    client, _ = make_client(GOOD)
+    body = client.post("/counsel", json={"stage": "police", "message": "질문"}).json()
+    step = next(s for s in body["how_made"] if s["name"] == "법령·판례 조회")
+    assert "못 찾음: 형사소송법 제245조의6" in step["did"]
+
+
+def test_busy_ai_returns_503(monkeypatch):
+    from counsel.llm import LLMBusy
+
+    class Busy:
+        async def ask(self, *a, **k):
+            raise LLMBusy("429")
+
+    app = FastAPI()
+    app.include_router(counsel_router)
+    app.dependency_overrides[get_llm] = lambda: Busy()
+    app.dependency_overrides[get_law_source] = lambda: StaticLawSource([])
+    r = TestClient(app).post("/counsel", json={"stage": "police", "message": "질문"})
+    assert r.status_code == 503 and "다시 시도" in r.json()["detail"]

@@ -83,3 +83,44 @@ def test_health():
 
     r = TestClient(app).get("/health")
     assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_gemini_retries_then_busy(monkeypatch):
+    from google.genai import errors
+
+    from counsel import llm as llm_mod
+    from counsel.pipeline import IntakeOut
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(llm_mod, "RETRY_WAITS", (0, 0))
+    g = llm_mod.GeminiLLM()
+    calls = []
+
+    async def fake(**kw):
+        calls.append(1)
+        raise errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+
+    monkeypatch.setattr(g._client.aio.models, "generate_content", fake)
+    with pytest.raises(llm_mod.LLMBusy):
+        asyncio.run(g.ask("s", "u", IntakeOut))
+    assert len(calls) == 3
+
+
+def test_gemini_bad_request_is_not_retried(monkeypatch):
+    from google.genai import errors
+
+    from counsel import llm as llm_mod
+    from counsel.pipeline import IntakeOut
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    g = llm_mod.GeminiLLM()
+    calls = []
+
+    async def fake(**kw):
+        calls.append(1)
+        raise errors.ClientError(400, {"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}})
+
+    monkeypatch.setattr(g._client.aio.models, "generate_content", fake)
+    with pytest.raises(errors.ClientError):
+        asyncio.run(g.ask("s", "u", IntakeOut))
+    assert len(calls) == 1
