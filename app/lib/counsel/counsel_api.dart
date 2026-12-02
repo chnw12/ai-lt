@@ -82,6 +82,8 @@ class CounselAnswer {
     required this.docHint,
     required this.howMade,
     required this.disclaimer,
+    this.fraudLabel,
+    this.typeTips = const [],
   });
 
   final String stageLabel;
@@ -93,6 +95,8 @@ class CounselAnswer {
   final String? docHint;
   final List<AgentStep> howMade;
   final String disclaimer;
+  final String? fraudLabel; // 사기 유형 (5주차). 서버가 "기타"로 판단하면 null
+  final List<String> typeTips; // 유형별 먼저 챙길 것 (규칙으로 만든 글)
 
   factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
         stageLabel: j['stage_label'] as String,
@@ -115,6 +119,10 @@ class CounselAnswer {
                 s['name'] as String, s['did'] as String, s['status'] as String)
         ],
         disclaimer: j['disclaimer'] as String,
+        fraudLabel: (j['fraud_type'] == null || j['fraud_type'] == 'other')
+            ? null
+            : j['fraud_label'] as String?,
+        typeTips: ((j['type_tips'] as List?) ?? const []).cast<String>(),
       );
 }
 

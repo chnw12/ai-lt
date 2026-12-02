@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
+import '../guide/followup_screen.dart';
+import '../guide/help_agencies.dart';
 import '../screens/case_input_screen.dart';
 import '../screens/case_record_screen.dart';
 import '../screens/doc_draft_screen.dart';
+import '../summary/summary_screen.dart';
 import '../ui/dot_scenes.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
@@ -364,13 +367,16 @@ class _CounselScreenState extends State<CounselScreen> {
                   })),
         ]);
       case _Step.answer:
-        choices.add(_choice('통지서를 받았어요', primary: true, onTap: () {
-          _say('통지서를 받았어요');
-          setState(() {
-            _notice = true;
-            _step = _Step.story;
-          });
-        }));
+        choices.addAll([
+          _choice('결과나 통지서를 받았어요', primary: true, onTap: _openFollowup),
+          _choice('통지서 문구 그대로 적기', onTap: () {
+            _say('통지서를 받았어요');
+            setState(() {
+              _notice = true;
+              _step = _Step.story;
+            });
+          }),
+        ]);
       case _Step.working:
         break;
     }
@@ -513,12 +519,11 @@ class _CounselScreenState extends State<CounselScreen> {
 
   DocFacts _factsFromCounsel() => DocFacts(stage: _stage, saidInCounsel: List.of(_typed));
 
-  Future<void> _openDocDraft() async {
-    var facts = _factsFromCounsel();
+  Future<DocFacts> _facts() async {
     if (widget.repo != null && widget.caseId != null) {
       final b = await widget.repo!.load(widget.caseId!);
       if (b != null) {
-        facts = DocFacts(
+        return DocFacts(
           stage: _stage,
           amount: b.record.damageAmount,
           timeline: b.timeline,
@@ -528,8 +533,35 @@ class _CounselScreenState extends State<CounselScreen> {
         );
       }
     }
+    return _factsFromCounsel();
+  }
+
+  Future<void> _openDocDraft() async {
+    final facts = await _facts();
     if (!mounted) return;
     await pxPush(context, (_) => DocDraftScreen(facts: facts, notice: _answeredNotice));
+  }
+
+  /// 5주차: 결과별 후속 안내. 돌아오면 다음 단계로 상담을 이어간다.
+  Future<void> _openFollowup() async {
+    final facts = await _facts();
+    if (!mounted) return;
+    final r = await pxPush<FollowupResult>(
+        context, (_) => FollowupScreen(stage: _stage, facts: facts));
+    if (r == null || !mounted) return;
+    _say('${r.outcome.label}을(를) 받았어요');
+    setState(() {
+      if (r.nextStage != null) _stage = r.nextStage!;
+      _notice = false;
+      _step = _Step.story;
+    });
+  }
+
+  /// 5주차: 한 장 요약 + PDF
+  Future<void> _openSummary(CounselAnswer a) async {
+    final facts = await _facts();
+    if (!mounted) return;
+    await pxPush(context, (_) => SummaryScreen(answer: a, facts: facts));
   }
 
   void _openRecord(CounselAnswer a) {
@@ -557,8 +589,29 @@ class _CounselScreenState extends State<CounselScreen> {
             const SizedBox(width: 8),
             Flexible(child: PixelTag(a.stageLabel, size: 18)),
           ]),
+          if (a.fraudLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('사기 유형: ${a.fraudLabel}',
+                  style: const TextStyle(fontSize: 12, color: Px.sub)),
+            ),
           const SizedBox(height: 10),
           Text(a.reply, style: const TextStyle(fontSize: 15, height: 1.6)),
+          if (a.typeTips.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              decoration: BoxDecoration(color: Px.warn, border: Border.all(color: Px.ink, width: 2)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('먼저 챙길 것', style: TextStyle(fontFamily: Px.title, fontSize: 17)),
+                for (final t in a.typeTips)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('· $t', style: const TextStyle(fontSize: 13, height: 1.5)),
+                  ),
+              ]),
+            ),
+          ],
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -678,6 +731,17 @@ class _CounselScreenState extends State<CounselScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 10),
+          PixelButton(
+            onTap: () => _openSummary(a),
+            minHeight: 44,
+            shadow: 0,
+            alignment: Alignment.center,
+            child: const Text('한 장 요약 보기 (PDF 저장)',
+                style: TextStyle(fontFamily: Px.title, fontSize: 17, color: Px.ink)),
+          ),
+          const SizedBox(height: 10),
+          HelpAgencies(stage: _stage),
           const SizedBox(height: 10),
           Container(
             color: Px.paper,
