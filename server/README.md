@@ -23,6 +23,17 @@ deploy/              systemd, Caddy 예시
 
 교차검토(다른 모델)는 이번 일정에서 뺐어요. AI는 한 제공사만 있으면 돼요.
 
+## 5주차에 붙인 기능 (라우터가 따로라 main.py 에서 한 줄씩 뺄 수 있음)
+
+| 주소 | 하는 일 | AI 호출 | 빼려면 |
+|---|---|---|---|
+| `POST /counsel` 의 `fraud_type` | 사기 유형 분류 → 유형별 조문 추가 조회, "먼저 챙길 것" | 추가 없음 (접수 정리가 같이 고름) | `counsel/fraud_types.py` 쓰는 줄 삭제 |
+| `POST /followup` | 결과(불송치·불기소·기소·판결 등)별 뜻·할 일·기한 | 없음 (조문 원문에서 규칙으로 기한 찾음) | `followup_router` |
+| `POST /ask` | 일반 법률 질문 답변 | 2번 (질문 정리, 답변) | `qa_router` |
+| `POST /draft` | 서류 초안 본문 다듬기 | 1번 | `draft_router` |
+
+교차검토(다른 AI 가 한 번 더 보기)는 아직 없음. 유료 API 를 넣은 뒤 `/counsel`·`/draft` 끝에 붙이면 된다.
+
 ## 내 PC에서 실행
 ```
 cd server
