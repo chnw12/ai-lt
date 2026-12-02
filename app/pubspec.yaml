@@ -14,6 +14,8 @@ dependencies:
   flutter_secure_storage: ^9.2.0
   path: ^1.9.0
   http: ^1.2.0
+  pdf: ">=3.11.0 <4.0.0"  # 5주차 PDF (옛 Flutter 에서도 맞는 판을 고르게 넓게)
+  printing: ">=5.13.0 <6.0.0"
 
 dev_dependencies:
   flutter_test:
