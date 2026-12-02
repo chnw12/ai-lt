@@ -28,7 +28,7 @@ class GeminiLLM:
         from google import genai
 
         self._client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-        self._model = model or os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+        self._model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     async def ask(self, system: str, user: str, schema: type[T], max_tokens: int = 4000) -> T:
         from google.genai import types

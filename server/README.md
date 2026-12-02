@@ -43,7 +43,7 @@ uvicorn main:app --reload
    필드 이름이 다르면 `law_source.py` 의 `LawGoKrSource` 만 고치면 돼요.
 2. **기본 조문 번호**: `pipeline.py` 의 `BASE_QUERIES` (예: 형사소송법 제245조의7 이의신청, 소송촉진법 제25조 배상명령). 출발점일 뿐이고 글은 법제처 원문을 쓰지만, 번호가 맞는지 한 번 봐 주세요.
 3. **MCP 로 바꿀 때** (`LAW_SOURCE=mcp`): `npx @modelcontextprotocol/inspector npx -y korean-law-mcp` 로 도구 이름과 인자를 확인한 뒤 `McpLawSource` 의 `tool_name`, `_args`, `_to_authorities` 를 맞춰요. 지금 기본은 확인된 법제처 직접 호출(`api`)이에요.
-4. **Gemini 모델 이름**: `GEMINI_MODEL` 기본값 `gemini-flash-latest`. AI Studio 에서 쓸 수 있는 이름으로 바꿔도 돼요.
+4. **Gemini 모델 이름**: `GEMINI_MODEL` 기본값 `gemini-3.5-flash-lite` (12/2 오라클 서버에서 실제 상담 응답 확인). `gemini-flash-latest` 는 500 오류가 났어요.
 
 ## Gemini 무료 사용량 쓸 때 주의
 무료 등급은 보낸 내용이 Google 서비스 개선에 쓰일 수 있어요. 그래서 가리기를 두 번(앱, 서버) 하고,

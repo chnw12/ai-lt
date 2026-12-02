@@ -1,6 +1,7 @@
 # 오라클 VM 배포 순서 (Oracle Linux 9, aarch64, 계정 opc)
 
 확인된 것 (12/2): Python 3.12 에서 테스트 23개 통과, 필요한 패키지 모두 aarch64(ARM)용이 있음.
+12/2 배포 완료: https://168-107-3-79.sslip.io (Gemini `gemini-3.5-flash-lite`, `LAW_SOURCE=api`). `/health`, 가상 사건 `POST /counsel` 정상, 법령 인용 2건 확인.
 법령은 기본값(`LAW_SOURCE=api`, 법제처 직접 호출)으로 먼저 띄우고, 법령 MCP 로 바꾸고 싶으면 맨 아래 '법령 MCP 로 바꾸기'를 따라 하면 돼요.
 
 ## 1. Python 3.12, git
@@ -35,7 +36,7 @@ python3.12 -m venv .venv
 ```
 sudo mkdir -p /etc/ai-lt
 sudo cp /opt/ai-lt/server/.env.example /etc/ai-lt/env
-sudo vi /etc/ai-lt/env       # GEMINI_API_KEY, LAW_OC 채우기
+sudo vi /etc/ai-lt/env       # GEMINI_API_KEY, LAW_OC 채우기 (GEMINI_MODEL=gemini-3.5-flash-lite)
 sudo chown opc:opc /etc/ai-lt/env && sudo chmod 600 /etc/ai-lt/env
 ```
 값은 채팅이나 GitHub 에 올리지 않아요.
