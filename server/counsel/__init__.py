@@ -3,9 +3,11 @@
 5주차에 붙인 기능은 라우터가 따로라서, 빼고 싶으면 main.py 에서 그 줄만 지우면 된다.
 - followup_router: 결과별 후속 안내 (POST /followup)
 - qa_router: 일반 법률 질문 채팅 (POST /ask)
+- draft_router: 서류 초안 AI 다듬기 (POST /draft)
 """
+from .draft import router as draft_router
 from .followup import router as followup_router
 from .qa import router as qa_router
 from .router import router as counsel_router
 
-__all__ = ["counsel_router", "followup_router", "qa_router"]
+__all__ = ["counsel_router", "followup_router", "qa_router", "draft_router"]
