@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from .law_source import LawSource
-from .llm import LLMRefused, StructuredLLM
+from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import run_counsel
 from .schemas import CounselRequest, CounselResponse
 
@@ -28,6 +28,8 @@ async def counsel(
 ) -> CounselResponse:
     try:
         return await run_counsel(req, llm, laws)
+    except LLMBusy:
+        raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 시도해 주세요.")
     except LLMRefused:
         raise HTTPException(status_code=502, detail="AI 가 이번 질문에 답하지 않았어요. 문장을 바꿔 다시 시도해 주세요.")
     except Exception as e:  # 사용자 글이 오류 메시지에 섞여 나가지 않게 종류만 알린다
