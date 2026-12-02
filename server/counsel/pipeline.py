@@ -49,7 +49,6 @@ class IntakeOut(BaseModel):
     search_queries: list[str] = Field(description='더 조회할 조문 0~3개. "법령명 제N조" 형태만 (예: "형사소송법 제260조")')
     missing_info: list[str] = Field(description="안내에 꼭 필요한데 아직 모르는 것 0~2개")
     fraud_type: str = Field(
-        default="other",
         description="사기 유형 하나: secondhand(중고거래), shopping(가짜 쇼핑몰), phishing(보이스피싱·메신저피싱·기관 사칭·대출 사기), invest(투자·코인 리딩방), romance(로맨스 스캠), other",
     )
 

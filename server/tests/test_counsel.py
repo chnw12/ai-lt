@@ -32,7 +32,8 @@ class FakeLLM:
         self.seen.append(user)
         if schema is IntakeOut:
             return IntakeOut(summary="중고거래 후 연락 두절", event_type="불송치 통지 받음",
-                             search_queries=["형사소송법 제999조", "010-1234-5678"], missing_info=[])
+                             search_queries=["형사소송법 제999조", "010-1234-5678"], missing_info=[],
+                             fraud_type="secondhand")
         return self.draft
 
 
@@ -218,7 +219,7 @@ def test_repealed_article_from_ai_is_renamed():
         async def ask(self, system, user, schema, max_tokens=4000):
             if schema is IntakeOut:
                 return IntakeOut(summary="불기소 통지", event_type="불기소 통지 받음",
-                                 search_queries=["검찰청법 제10조"], missing_info=[])
+                                 search_queries=["검찰청법 제10조"], missing_info=[], fraud_type="other")
             return self.draft
 
     app = FastAPI()
@@ -240,10 +241,11 @@ def test_fraud_type_adds_tips_and_queries():
     assert "보이스피싱" in llm.seen[1]
 
 
-def test_fraud_type_defaults_to_other():
+def test_fraud_type_normalize_and_late_stage():
     from counsel.fraud_types import normalize
     assert normalize(None) == "other" and normalize("모름") == "other"
     assert normalize("중고거래") == "secondhand" and normalize("INVEST") == "invest"
     client, _ = make_client(GOOD)
     body = client.post("/counsel", json={"stage": "trial", "message": "재판 중"}).json()
-    assert body["fraud_type"] == "other" and body["type_tips"] == []
+    # 재판 단계에서는 유형별 "먼저 챙길 것"을 보여주지 않는다
+    assert body["fraud_type"] == "secondhand" and body["type_tips"] == []
