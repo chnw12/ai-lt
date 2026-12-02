@@ -1,0 +1,135 @@
+// 1:1 상담 화면 흐름 테스트. 서버는 가짜 응답(MockClient)으로 대신한다. 가상 사건만 사용.
+import 'dart:convert';
+
+import 'package:ai_lt/counsel/counsel_api.dart';
+import 'package:ai_lt/counsel/counsel_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+Map<String, Object?> _answer() => {
+      'stage': 'police',
+      'stage_label': '경찰 수사 중 · 통지서 받음',
+      'reply': '불송치 통지서를 받으셨군요.',
+      'todo': ['통지서 이유 확인하기', '입금 확인증 준비하기', '이의신청서 준비하기'],
+      'deadlines': [
+        {'name': '이의신청 기간', 'value': '3개월 이내', 'source_id': 'law:형사소송법:제245조의7'}
+      ],
+      'citations': [
+        {
+          'id': 'law:형사소송법:제245조의7',
+          'title': '형사소송법 제245조의7(고소인등의 이의신청)',
+          'quote': '통지를 받은 날부터 3개월 이내에 하여야 한다.',
+          'url': null
+        }
+      ],
+      'questions': ['통지서를 받은 날짜가 언제예요?'],
+      'doc_hint': '이의신청서',
+      'how_made': [
+        {'name': '접수 정리', 'did': '정리', 'status': 'done'},
+        {'name': '인용 확인', 'did': '근거 1개 통과', 'status': 'done'},
+      ],
+      'removed_claims': 0,
+      'disclaimer': '절차 정보 안내예요.',
+    };
+
+void main() {
+  testWidgets('가린 내용 미리보기 → 확인 맡기기 → 답변 카드', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    Map<String, dynamic>? sent;
+    final client = MockClient((req) async {
+      sent = jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
+      expect(req.url.path, '/counsel');
+      return http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200,
+          headers: {'content-type': 'application/json'});
+    });
+    final api = CounselApi(client: client, baseUrl: 'https://test.example');
+
+    await tester.pumpWidget(MaterialApp(home: CounselScreen(api: api)));
+    expect(find.textContaining('지금 어떤 상황이세요?'), findsOneWidget);
+
+    await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
+    await tester.pump();
+    await tester.tap(find.text('경찰 수사 중'));
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField),
+        '불송치 통지서가 왔어요. 제 번호는 010-1234-5678 이고 계좌는 123456-01-234567');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle(); // 상담 메모 카드까지 자동으로 내려감
+
+    // 상담 메모: 가린 글이 보이고, 몇 곳 가렸는지 알려준다
+    expect(find.text('상담 메모 (확인 맡기기 전)'), findsOneWidget);
+    expect(find.textContaining('■■■'), findsWidgets);
+    expect(find.textContaining('2곳을 ■■■ 로 가린 채로'), findsOneWidget);
+
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    // 서버로 간 글에는 전화번호·계좌가 없다
+    final body = jsonEncode(sent);
+    expect(body.contains('010-1234-5678'), isFalse);
+    expect(body.contains('123456-01-234567'), isFalse);
+    expect(sent!['stage'], 'police');
+
+    // 답변 카드
+    expect(find.text('경찰 수사 중 · 통지서 받음'), findsOneWidget);
+    expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);
+    expect(find.text('이의신청 기간: 3개월 이내'), findsOneWidget);
+    expect(find.textContaining('형사소송법 제245조의7'), findsOneWidget);
+    expect(find.text('서류 초안 만들기 · 이의신청서'), findsOneWidget);
+    expect(find.text('절차 정보 안내예요.'), findsOneWidget);
+  });
+
+  testWidgets('서버가 바쁘면 안내를 보여주고 다시 맡길 수 있다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      if (calls == 1) {
+        return http.Response.bytes(
+            utf8.encode(jsonEncode({'detail': '지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 시도해 주세요.'})),
+            503);
+      }
+      return http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200);
+    });
+    await tester.pumpWidget(MaterialApp(
+        home: CounselScreen(api: CounselApi(client: client, baseUrl: 'https://t'))));
+
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '중고거래로 35만원 보냈는데 연락이 끊겼어요');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle(); // 상담 메모 카드까지 자동으로 내려감
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('AI 사용량이 잠시 꽉 찼어요'), findsOneWidget);
+    await tester.tap(find.text('다시 맡기기'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);
+    expect(calls, 2);
+  });
+
+  testWidgets('글로만 보기로 바꿔도 입력한 글이 남아 있다', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: CounselScreen(
+            api: CounselApi(
+                client: MockClient((_) async => http.Response('', 500)),
+                baseUrl: 'https://t'))));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '쓰던 글');
+    await tester.tap(find.text('글로만 보기'));
+    await tester.pump();
+    expect(find.text('도트로 보기'), findsOneWidget);
+    expect(find.text('쓰던 글'), findsOneWidget);
+  });
+}
