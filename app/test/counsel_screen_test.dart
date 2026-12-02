@@ -34,6 +34,14 @@ Map<String, Object?> _answer() => {
       'disclaimer': '절차 정보 안내예요.',
     };
 
+/// 테스트에서는 도트 애니메이션을 멈춘다 (폰의 "애니메이션 줄이기"와 같은 상태).
+/// 계속 도는 애니메이션이 있으면 pumpAndSettle 이 끝나지 않기 때문.
+Widget _app(Widget home) => MaterialApp(
+      home: home,
+      builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+    );
+
 void main() {
   testWidgets('가린 내용 미리보기 → 확인 맡기기 → 답변 카드', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -49,7 +57,7 @@ void main() {
     });
     final api = CounselApi(client: client, baseUrl: 'https://test.example');
 
-    await tester.pumpWidget(MaterialApp(home: CounselScreen(api: api)));
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
     expect(find.textContaining('지금 어떤 상황이세요?'), findsOneWidget);
 
     await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
@@ -79,9 +87,11 @@ void main() {
     // 답변 카드
     expect(find.text('경찰 수사 중 · 통지서 받음'), findsOneWidget);
     expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);
-    expect(find.text('이의신청 기간: 3개월 이내'), findsOneWidget);
+    expect(find.text('이의신청 기간'), findsOneWidget);
+    expect(find.text('3개월 이내'), findsOneWidget);
     expect(find.textContaining('형사소송법 제245조의7'), findsOneWidget);
-    expect(find.text('서류 초안 만들기 · 이의신청서'), findsOneWidget);
+    expect(find.text('서류 초안 만들기 ›'), findsOneWidget);
+    expect(find.text('상담 내용으로 이의신청서 초안을 써 드려요'), findsOneWidget);
     expect(find.text('절차 정보 안내예요.'), findsOneWidget);
   });
 
@@ -100,8 +110,7 @@ void main() {
       }
       return http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200);
     });
-    await tester.pumpWidget(MaterialApp(
-        home: CounselScreen(api: CounselApi(client: client, baseUrl: 'https://t'))));
+    await tester.pumpWidget(_app(CounselScreen(api: CounselApi(client: client, baseUrl: 'https://t'))));
 
     await tester.tap(find.text('방금 피해를 알았어요'));
     await tester.pump();
@@ -119,11 +128,9 @@ void main() {
   });
 
   testWidgets('글로만 보기로 바꿔도 입력한 글이 남아 있다', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-        home: CounselScreen(
-            api: CounselApi(
-                client: MockClient((_) async => http.Response('', 500)),
-                baseUrl: 'https://t'))));
+    await tester.pumpWidget(_app(CounselScreen(
+        api: CounselApi(
+            client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'))));
     await tester.tap(find.text('방금 피해를 알았어요'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), '쓰던 글');
@@ -131,5 +138,24 @@ void main() {
     await tester.pump();
     expect(find.text('도트로 보기'), findsOneWidget);
     expect(find.text('쓰던 글'), findsOneWidget);
+    await tester.tap(find.text('도트로 보기'));
+    await tester.pump();
+    expect(find.text('글로만 보기'), findsOneWidget);
+    expect(find.text('쓰던 글'), findsOneWidget);
+  });
+
+  testWidgets('애니메이션을 켠 채로도 상담실이 그려지고 처음부터 누르면 시작으로', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: CounselScreen(
+            api: CounselApi(
+                client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'))));
+    await tester.pump(const Duration(seconds: 2)); // 숨쉬기·김·구름이 돌아도 오류 없음
+    expect(find.bySemanticsLabel('책상 너머에서 이야기를 듣는 상담사'), findsOneWidget);
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump(const Duration(milliseconds: 400)); // 끄덕이는 중
+    await tester.tap(find.text('처음부터'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('이미 신고·재판이 진행 중이에요'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // 화면을 치워서 반복 애니메이션 정리
   });
 }
