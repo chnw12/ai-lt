@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from counsel import counsel_router, followup_router
+from counsel import counsel_router, followup_router, qa_router
 from counsel.law_source import make_law_source
 from counsel.llm import make_llm
 from counsel.router import get_law_source, get_llm
@@ -48,3 +48,4 @@ async def health() -> dict:
 
 app.include_router(counsel_router)
 app.include_router(followup_router)  # 5주차: 결과별 후속 안내
+app.include_router(qa_router)  # 5주차: 일반 법률 질문
