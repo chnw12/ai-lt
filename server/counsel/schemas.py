@@ -45,6 +45,7 @@ class CounselRequest(BaseModel):
     timeline: list[TimelineIn] = Field(default_factory=list, max_length=50)
     evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+    fraud_type: str | None = Field(default=None, max_length=20)  # 앱에서 골랐으면 (없으면 AI 가 고름)
 
 
 class Citation(BaseModel):
@@ -77,4 +78,7 @@ class CounselResponse(BaseModel):
     doc_hint: str | None  # 서류 초안 버튼에 보여줄 서류 이름
     how_made: list[AgentStep]
     removed_claims: int  # 인용 확인에서 빠진 근거·기한 수
+    fraud_type: str = "other"  # 사기 유형 (fraud_types.FRAUD_LABEL 키)
+    fraud_label: str = "기타 사기"
+    type_tips: list[str] = Field(default_factory=list)  # 유형별 먼저 챙길 것 (규칙, AI 아님)
     disclaimer: str = DISCLAIMER

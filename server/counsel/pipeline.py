@@ -9,7 +9,7 @@ import json
 
 from pydantic import BaseModel, Field
 
-from . import citation_check
+from . import citation_check, fraud_types
 from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
@@ -48,6 +48,10 @@ class IntakeOut(BaseModel):
     event_type: str = Field(description="예: 송금 후 연락 두절, 불송치 통지 받음")
     search_queries: list[str] = Field(description='더 조회할 조문 0~3개. "법령명 제N조" 형태만 (예: "형사소송법 제260조")')
     missing_info: list[str] = Field(description="안내에 꼭 필요한데 아직 모르는 것 0~2개")
+    fraud_type: str = Field(
+        default="other",
+        description="사기 유형 하나: secondhand(중고거래), shopping(가짜 쇼핑몰), phishing(보이스피싱·메신저피싱·기관 사칭·대출 사기), invest(투자·코인 리딩방), romance(로맨스 스캠), other",
+    )
 
 
 class CiteOut(BaseModel):
@@ -122,6 +126,8 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
     steps.append(AgentStep(name="접수 정리", did=f"'{intake.event_type}'(으)로 정리"))
 
+    ftype = fraud_types.normalize(req.fraud_type or intake.fraud_type)
+
     # 2) 증거·타임라인 (규칙)
     missing = [e.label for e in req.evidence if not e.have]
     tl_sorted = sorted(timeline, key=lambda x: (x[0] == "", x[0]))
@@ -134,12 +140,13 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
 
     # 3) 법령 조회 (MCP). 검색어도 한 번 더 가린다.
     queries: list[str] = []
-    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + intake.search_queries:
+    type_q = fraud_types.TYPE_QUERIES.get(ftype, []) if stage in ("beforeReport", "police") else []
+    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + type_q + intake.search_queries:
         q = redact(q)[0].strip()
         q = RENAMED.get(q, q)
         if q and "■" not in q and q not in queries:
             queries.append(q)
-    queries = queries[:6]
+    queries = queries[:7]
     auths: dict[str, Authority] = {}
     lookup_failed = False
     for q in queries:
@@ -163,6 +170,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     # 4) 대응안 작성 (AI)
     draft_input = (
         f"지금 단계: {stage_label}\n"
+        f"사기 유형: {fraud_types.FRAUD_LABEL[ftype]}. {fraud_types.TYPE_HINT.get(ftype, '')}\n"
         f"사건 정리: {intake.summary}\n"
         f"이번에 한 말: {message}\n"
         f"타임라인: {json.dumps([f'{d} {c}' + (' (예정)' if p else '') for d, c, p in tl_sorted], ensure_ascii=False)}\n"
@@ -205,4 +213,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         doc_hint=doc_hint,
         how_made=steps,
         removed_claims=checked.removed,
+        fraud_type=ftype,
+        fraud_label=fraud_types.FRAUD_LABEL[ftype],
+        type_tips=fraud_types.TYPE_TIPS.get(ftype, []) if stage in ("beforeReport", "police") else [],
     )

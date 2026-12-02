@@ -228,3 +228,22 @@ def test_repealed_article_from_ai_is_renamed():
     body = TestClient(app).post("/counsel", json={"stage": "prosecution", "message": "질문"}).json()
     step = next(s for s in body["how_made"] if s["name"] == "법령·판례 조회")
     assert "검찰청법" not in step["did"]
+
+
+def test_fraud_type_adds_tips_and_queries():
+    client, llm = make_client(GOOD)
+    body = client.post("/counsel", json={
+        "stage": "beforeReport", "message": "검찰이라며 돈을 보내라 했어요", "fraud_type": "phishing",
+    }).json()
+    assert body["fraud_type"] == "phishing" and body["fraud_label"] == "보이스피싱·메신저피싱"
+    assert any("지급정지" in t for t in body["type_tips"])
+    assert "보이스피싱" in llm.seen[1]
+
+
+def test_fraud_type_defaults_to_other():
+    from counsel.fraud_types import normalize
+    assert normalize(None) == "other" and normalize("모름") == "other"
+    assert normalize("중고거래") == "secondhand" and normalize("INVEST") == "invest"
+    client, _ = make_client(GOOD)
+    body = client.post("/counsel", json={"stage": "trial", "message": "재판 중"}).json()
+    assert body["fraud_type"] == "other" and body["type_tips"] == []
