@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'case_feature_entry.dart';
+import 'qa/qa_screen.dart';
 import 'ui/dot_scenes.dart';
 import 'ui/pixel.dart';
 
@@ -97,6 +98,16 @@ class HomeScreen extends StatelessWidget {
                         child: const Text('이어하기 (불러오기)',
                             style:
                                 TextStyle(fontFamily: Px.title, fontSize: 20, color: Colors.white)),
+                      ),
+                      const SizedBox(height: 14),
+                      // 5주차: 일반 법률 질문 (빼려면 이 버튼과 qa/ 폴더만 지우면 됨)
+                      PixelButton(
+                        onTap: () => pxPush(context, (_) => const QaScreen()),
+                        minHeight: 48,
+                        shadow: 4,
+                        alignment: Alignment.center,
+                        child: const Text('궁금한 것만 물어보기',
+                            style: TextStyle(fontFamily: Px.title, fontSize: 19, color: Px.ink)),
                       ),
                     ],
                   ),
