@@ -46,7 +46,7 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
         title: const Text('내 사건 · 증거와 타임라인'),
         actions: [IconButton(tooltip: '기록 고치기', onPressed: _edit, icon: const Icon(Icons.edit))],
       ),
-      body: FutureBuilder<CaseBundle?>(
+      body: SafeArea(top: false, child: FutureBuilder<CaseBundle?>(
         future: _bundle,
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('기록을 열지 못했어요: ${snap.error}'));
@@ -163,7 +163,7 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
             ],
           );
         },
-      ),
+      )),
     );
   }
 

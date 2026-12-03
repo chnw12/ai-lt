@@ -1,7 +1,7 @@
 // 서류 초안 틀 (목업 7번, Doc-Draft.dc.html).
 // 지금은 AI 없이 기기 안에서 양식 틀에 "상담에서 들은 말"과 "사건 기록"만 채운다.
 // 서버로 아무것도 보내지 않는다. 이름·사건번호는 노란 빈칸으로 남기고 사용자가 직접 채운다.
-// (5주차: 사용자가 원하면 "AI로 문장 다듬기"로 본문만 서버 /draft 에 보냄. 교차검토는 나중에)
+// (5주차: 사용자가 원하면 "AI로 문장 다듬기"로 본문만 서버 /draft 에 보냄)
 import '../data/models.dart';
 
 enum DocKind {
@@ -95,6 +95,10 @@ class DocFacts {
   final List<EvidenceItem> evidence;
   final String summary;
   final List<String> saidInCounsel; // 상담에서 내가 직접 적은 말
+
+  /// 결과(불송치 등)를 받은 단계로 바꾼 사본. 후속 안내에서 서류를 만들 때 쓴다.
+  DocFacts withStage(CaseStage s) => DocFacts(
+      stage: s, amount: amount, timeline: timeline, evidence: evidence, summary: summary, saidInCounsel: saidInCounsel);
 
   /// "상담에서 가져온 내용" 확인 칸
   List<(String, String)> get overview => [

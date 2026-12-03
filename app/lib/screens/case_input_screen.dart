@@ -128,7 +128,7 @@ class _CaseInputScreenState extends State<CaseInputScreen> {
     final missing = _evidence.where((e) => !e.have).length;
     return Scaffold(
       appBar: AppBar(title: Text(_id == null ? '새 사건 적기' : '내 사건 고치기')),
-      body: _loading
+      body: SafeArea(top: false, child: _loading
           ? const Center(child: CircularProgressIndicator())
           : Form(
               key: _formKey,
@@ -236,7 +236,7 @@ class _CaseInputScreenState extends State<CaseInputScreen> {
                       textAlign: TextAlign.center),
                 ],
               ),
-            ),
+            )),
     );
   }
 

@@ -53,7 +53,30 @@ class AnswerOut(BaseModel):
 
 PLAN_SYSTEM = """너는 사기 피해자용 법률 절차 안내 앱의 '질문 정리' 담당이다.
 질문을 보고 scope 를 고르고, 답에 필요한 조문을 "법령명 제N조" 형태로만 0~3개 적는다(예: "형사소송법 제223조").
+법령명은 줄임말 말고 정식 이름 전체로 쓴다(예: "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조").
 확실하지 않으면 비워라. 실제 조문인지는 서버가 법제처에서 확인한다."""
+
+# 질문에 이 말이 있으면 AI 가 조문을 못 골라도 기본으로 조회한다 (번호는 출발점, 글은 법제처 원문만 씀)
+_TELECOM = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+TOPIC_QUERIES: list[tuple[tuple[str, ...], list[str]]] = [
+    (("환급", "지급정지", "보이스피싱", "피해구제", "사기이용계좌"),
+     [f"{_TELECOM} 제3조", f"{_TELECOM} 제4조", f"{_TELECOM} 제5조", f"{_TELECOM} 제9조", f"{_TELECOM} 제10조"]),
+    (("배상명령",), ["소송촉진 등에 관한 특례법 제25조", "소송촉진 등에 관한 특례법 제26조"]),
+    (("불송치", "이의신청"), ["형사소송법 제245조의6", "형사소송법 제245조의7"]),
+    (("불기소", "항고"), ["공소청법 제57조", "형사소송법 제258조"]),
+    (("재정신청",), ["형사소송법 제260조"]),
+    (("고소",), ["형사소송법 제223조", "형사소송법 제237조"]),
+    (("진술", "재판에서 말", "의견"), ["형사소송법 제294조의2"]),
+]
+
+
+def topic_queries(question: str) -> list[str]:
+    q = question.replace(" ", "")
+    out: list[str] = []
+    for words, queries in TOPIC_QUERIES:
+        if any(w.replace(" ", "") in q for w in words):
+            out += [x for x in queries if x not in out]
+    return out
 
 ANSWER_SYSTEM = """너는 사기 피해자용 앱의 '법률 절차 질문 답변' 담당이다. 쉬운 한국어, 존댓말.
 쓰기 규칙(쉬운 안내글 원칙):
@@ -82,7 +105,11 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
                            scope="off_topic", removed_claims=0)
 
     auths: dict[str, Authority] = {}
-    for query in plan.search_queries[:3]:
+    queries: list[str] = []
+    for query in plan.search_queries[:3] + topic_queries(q):
+        if query not in queries:
+            queries.append(query)
+    for query in queries[:7]:
         query = RENAMED.get(redact(query)[0].strip(), query)
         if not query or "■" in query:
             continue
@@ -91,7 +118,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
                 auths.setdefault(a.id, a)
         except Exception:
             pass
-    auth_list = list(auths.values())[:5]
+    auth_list = list(auths.values())[:6]
 
     out = await llm.ask(
         ANSWER_SYSTEM,

@@ -33,11 +33,36 @@ class LawSource(Protocol):
 _REF = re.compile(r"^\s*(?P<law>[가-힣A-Za-z0-9·ㆍ\s]+?(?:법|법률|령|규칙))\s*제\s*(?P<no>\d+)\s*조(?:\s*의\s*(?P<sub>\d+))?\s*$")
 
 
+# AI 가 줄임말로 쓰는 법령 이름 → 법제처 정식 이름. 법제처 검색은 이름이 정확히 같아야 찾는다(12/3 폰 테스트:
+# "보이스피싱 피해금 환급" 질문에서 조문을 하나도 못 찾음).
+LAW_ALIASES = {
+    "통신사기피해환급법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
+    "전기통신금융사기피해환급법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
+    "전기통신금융사기 피해금 환급에 관한 특별법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
+    "보이스피싱법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
+    "소송촉진법": "소송촉진 등에 관한 특례법",
+    "소촉법": "소송촉진 등에 관한 특례법",
+    "형소법": "형사소송법",
+    "특경법": "특정경제범죄 가중처벌 등에 관한 법률",
+    "특정경제범죄법": "특정경제범죄 가중처벌 등에 관한 법률",
+    "범죄피해자보호법": "범죄피해자 보호법",
+    "정보통신망법": "정보통신망 이용촉진 및 정보보호 등에 관한 법률",
+    "전자상거래법": "전자상거래 등에서의 소비자보호에 관한 법률",
+    "유사수신법": "유사수신행위의 규제에 관한 법률",
+}
+_ALIAS_NOSPACE = {k.replace(" ", ""): v for k, v in LAW_ALIASES.items()}
+
+
+def canonical_law(name: str) -> str:
+    return _ALIAS_NOSPACE.get(name.replace(" ", ""), name)
+
+
 def parse_ref(query: str) -> tuple[str, int, int | None] | None:
     m = _REF.match(query)
     if not m:
         return None
-    return " ".join(m.group("law").split()), int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
+    law = canonical_law(" ".join(m.group("law").split()))
+    return law, int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
 
 
 def article_label(no: int, sub: int | None) -> str:

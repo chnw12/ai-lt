@@ -61,3 +61,32 @@ def test_limits():
     c = make(FakeLLM())
     assert c.post("/ask", json={"question": ""}).status_code == 422
     assert c.post("/ask", json={"question": "a" * 1001}).status_code == 422
+
+
+def test_topic_queries_and_alias_find_refund_law():
+    """AI 가 조문을 못 고르거나 줄임말을 써도 보이스피싱 환급법 조문을 조회한다"""
+    from counsel.law_source import parse_ref
+    from counsel.qa import topic_queries
+
+    law = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+    assert parse_ref("통신사기피해환급법 제3조") == (law, 3, None)
+    assert parse_ref("소촉법 제25조") == ("소송촉진 등에 관한 특례법", 25, None)
+    qs = topic_queries("보이스피싱 피해금 환급은 며칠 안에 신청해야 하나요")
+    assert f"{law} 제3조" in qs
+
+    refund = Authority(id=f"law:{law}:제3조", title=f"{law} 제3조(피해구제의 신청)", text="피해자는 피해구제를 신청할 수 있다.")
+
+    class NoQueryLLM(FakeLLM):
+        async def ask(self, system, user, schema, max_tokens=4000):
+            self.seen.append(user)
+            if schema is PlanOut:
+                return PlanOut(scope="general", search_queries=[])
+            return AnswerOut(answer="피해구제를 신청할 수 있어요.", citations=[{"id": refund.id, "quote": "피해구제를 신청할 수 있다"}],
+                             suggestions=[])
+
+    app = FastAPI()
+    app.include_router(qa_router)
+    app.dependency_overrides[get_llm] = lambda: NoQueryLLM()
+    app.dependency_overrides[get_law_source] = lambda: StaticLawSource([refund])
+    body = TestClient(app).post("/ask", json={"question": "보이스피싱 피해금 환급은 며칠 안에 신청해요?"}).json()
+    assert [c["id"] for c in body["citations"]] == [refund.id]

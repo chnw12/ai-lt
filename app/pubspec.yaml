@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:  # 날짜 고르기 등 기본 화면을 한국어로 (12/3 폰 테스트: 영어로 나옴)
+    sdk: flutter
   sqflite_sqlcipher: ^3.1.0
   sqflite_common: ^2.5.0
   flutter_secure_storage: ^9.2.0

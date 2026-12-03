@@ -61,7 +61,7 @@ class _CaseListScreenState extends State<CaseListScreen> {
         icon: const Icon(Icons.add),
         label: const Text('새 사건'),
       ),
-      body: FutureBuilder<List<CaseRecord>>(
+      body: SafeArea(top: false, child: FutureBuilder<List<CaseRecord>>(
         future: _cases,
         builder: (context, snap) {
           if (snap.hasError) {
@@ -94,7 +94,7 @@ class _CaseListScreenState extends State<CaseListScreen> {
             },
           );
         },
-      ),
+      )),
     );
   }
 }

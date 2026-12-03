@@ -61,17 +61,39 @@ class _ReviewOut(BaseModel):
     issues: list[_Issue]
 
 
-REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변의 교차검토자다. 다른 AI 가 쓴 답변의 번호 붙은 문장을 '조문' 원문과 대조한다.
-문제가 있는 문장만 issues 에 넣는다. 문제가 없으면 issues 를 빈 배열로 둔다. 표현이 조금 어색한 정도는 넣지 마라.
-error_type:
-- wrong_article: 조문은 있지만 그 조문이 문장의 내용·결론을 뒷받침하지 않음(대상·절차가 다름)
-- missing_condition: 조문에 있는 요건·기한·예외를 빠뜨려 오해하게 만듦
-- outdated: 조문 원문과 다른 옛 내용(기한 숫자, 기관 이름 등)
-- overclaim: 처벌·피해금 회수 등 결과를 단정하거나 과장함
-- no_basis: 법적 효과를 말하는데 아래 조문 어디에도 근거가 없음
-- other: 그 밖에 사실과 다른 내용
-article_id 는 아래 조문의 [id=...] 값을 그대로 쓰고, 관련 조문이 없으면 빈 문자열.
-fix 는 그 문장을 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만. 결과를 단정하지 마라."""
+# 검토 AI 가 실제로 채우는 모양: 문장마다 한 줄씩 판정하게 해서 대충 "문제 없음"으로 넘기지 못하게 한다
+# (12/3 폰 테스트에서 답 7개가 모두 통과로 나와 바꿈)
+class _Check(BaseModel):
+    n: int
+    basis: str  # 이 문장을 뒷받침하는 조문 id, 없으면 ""
+    verdict: Literal["ok", "issue"]
+    error_type: Literal["none", "no_basis", "wrong_article", "outdated", "overclaim", "missing_condition", "other"]
+    fix: str
+
+
+class _CheckOut(BaseModel):
+    checks: list[_Check]
+
+    def to_review(self) -> _ReviewOut:
+        return _ReviewOut(issues=[
+            _Issue(n=c.n, error_type=c.error_type if c.error_type != "none" else "other",
+                   article_id=c.basis, fix=c.fix)
+            for c in self.checks if c.verdict == "issue"
+        ])
+
+
+REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변을 깐깐하게 보는 교차검토자다. 다른 AI 가 쓴 답변의 번호 붙은 문장을 하나씩 '조문' 원문과 대조한다.
+checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마다:
+1. basis: 이 문장 내용을 직접 뒷받침하는 조문의 [id=...] 값. 없으면 "".
+2. 판정. 아래 중 하나라도 해당하면 verdict="issue", 아니면 "ok"(error_type="none", fix="").
+   - 기간·숫자·기관 이름·권리("~할 수 있어요")·절차를 말하는데 basis 조문 원문에서 그 내용이 확인되지 않음 → no_basis
+   - basis 조문은 있지만 대상·절차·주체가 달라 문장의 결론을 뒷받침하지 않음 → wrong_article
+   - 조문에 있는 요건·기한·예외(누가, 언제까지, 어떤 경우에만)를 빠뜨려 오해하게 만듦 → missing_condition
+   - 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름 등) → outdated
+   - 처벌·피해금 회수·결과를 단정하거나 과장함("돌려받을 수 있어요", "처벌받게 돼요") → overclaim
+   - 그 밖에 사실과 다름 → other
+   확신이 없으면 issue 로 표시한다. 단, "규정을 찾지 못했어요", "기관에 문의해 보세요", 공감·인사 문장, 증거 모으기 같은 일반 행동 안내는 ok.
+3. fix: issue 일 때 그 문장을 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
 
 
 class Reviewer(Protocol):
@@ -112,22 +134,23 @@ def _schema() -> dict:
     return {
         "type": "object",
         "properties": {
-            "issues": {
+            "checks": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
                         "n": {"type": "integer"},
-                        "error_type": {"type": "string", "enum": list(TYPE_LABEL)},
-                        "article_id": {"type": "string"},
+                        "basis": {"type": "string"},
+                        "verdict": {"type": "string", "enum": ["ok", "issue"]},
+                        "error_type": {"type": "string", "enum": ["none", *TYPE_LABEL]},
                         "fix": {"type": "string"},
                     },
-                    "required": ["n", "error_type", "article_id", "fix"],
+                    "required": ["n", "basis", "verdict", "error_type", "fix"],
                     "additionalProperties": False,
                 },
             }
         },
-        "required": ["issues"],
+        "required": ["checks"],
         "additionalProperties": False,
     }
 
@@ -151,9 +174,9 @@ class OpenAICompatReviewer:
             "model": self._model,
             "messages": [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
             "temperature": 0,
-            "max_tokens": 700,
+            "max_tokens": 1500,
             "response_format": {"type": "json_schema",
-                                "json_schema": {"name": "review", "strict": True, "schema": _schema()}},
+                                "json_schema": {"name": "review_checks", "strict": True, "schema": _schema()}},
         }
         headers = {"Authorization": f"Bearer {self._key}"}
         try:
@@ -174,7 +197,7 @@ class OpenAICompatReviewer:
             content = _THINK.sub("", content).strip()
             if content.startswith("```"):
                 content = content.strip("`").removeprefix("json").strip()
-            return _ReviewOut.model_validate_json(content)
+            return _CheckOut.model_validate_json(content).to_review()
         except Exception:
             raise ReviewUnavailable("검토 AI 응답 모양이 맞지 않았어요") from None
 
@@ -251,6 +274,9 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         return ReviewResult(status="off")
     if not sentences:
         return ReviewResult(status="passed", reviewer=reviewer.name)
+    if not auths:  # 대조할 조문이 없으면 "문제 없음"이라고 할 수 없다
+        return ReviewResult(status="pending", reviewer=reviewer.name,
+                            reason="법제처에서 대조할 조문을 찾지 못해 검토하지 않았어요")
     try:
         out = await reviewer.review(question, sentences, auths)
     except ReviewUnavailable as e:

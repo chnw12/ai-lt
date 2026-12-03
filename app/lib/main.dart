@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'case_feature_entry.dart';
 import 'qa/qa_screen.dart';
@@ -15,6 +16,10 @@ class AiLtApp extends StatelessWidget {
         title: 'AI 변호인단',
         debugShowCheckedModeBanner: false,
         theme: pixelTheme(),
+        // 날짜 고르기·복사 메뉴 같은 기본 화면을 한국어로
+        locale: const Locale('ko', 'KR'),
+        supportedLocales: const [Locale('ko', 'KR')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: const HomeScreen(),
       );
 }

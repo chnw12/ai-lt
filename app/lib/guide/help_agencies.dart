@@ -19,8 +19,9 @@ class Agency {
 const agencies = <Agency>[
   Agency('경찰 112', '112', '방금 돈을 보냈다면 바로 신고하고 지급정지를 요청해요',
       urgent: true, stages: {CaseStage.beforeReport}),
-  Agency('금융감독원', '1332', '보이스피싱 지급정지·피해구제 절차를 알려줘요',
-      urgent: true, stages: {CaseStage.beforeReport, CaseStage.police}),
+  // 지급정지·피해구제는 보이스피싱·메신저 사칭 같은 전기통신금융사기일 때만이라 '먼저'를 붙이지 않는다 (12/3 폰 테스트)
+  Agency('금융감독원', '1332', '보이스피싱·메신저 사칭이라면 지급정지·피해구제 절차를 알려줘요',
+      stages: {CaseStage.beforeReport, CaseStage.police}),
   Agency('경찰청 사이버범죄 신고시스템', 'ecrm.police.go.kr', '인터넷 사기 신고, 상대 계좌·번호 피해 이력 조회',
       stages: {CaseStage.beforeReport, CaseStage.police}),
   // 민간 서비스(경찰 신고를 대신하지 않음). 등록 방법·비용은 사이트에서 확인 (2026-12 클라우드에서 사이트 접속이 막혀 직접 확인 못 함)
@@ -38,9 +39,11 @@ List<Agency> agenciesFor(CaseStage? stage) => [
 
 /// 접었다 펴는 "무료로 도움받을 곳" 칸. 번호를 누르면 복사된다.
 class HelpAgencies extends StatefulWidget {
-  const HelpAgencies({super.key, this.stage, this.initiallyOpen = false});
+  const HelpAgencies({super.key, this.stage, this.initiallyOpen = false, this.generalOnly = false});
   final CaseStage? stage;
   final bool initiallyOpen;
+  /// true 면 모든 단계에 맞는 곳(법률구조공단 등)만. 상담 답에 유형별 도움받을 곳이 따로 있을 때 겹치지 않게.
+  final bool generalOnly;
 
   @override
   State<HelpAgencies> createState() => _HelpAgenciesState();
@@ -51,7 +54,10 @@ class _HelpAgenciesState extends State<HelpAgencies> {
 
   @override
   Widget build(BuildContext context) {
-    final list = agenciesFor(widget.stage);
+    final list = [
+      for (final a in agenciesFor(widget.stage))
+        if (!widget.generalOnly || a.stages == null) a
+    ];
     return Container(
       decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

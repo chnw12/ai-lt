@@ -142,13 +142,14 @@ def test_http_reviewer_sends_strict_schema_and_parses(monkeypatch):
 
     def handler(req: httpx.Request):
         sent.append(json.loads(req.content))
-        content = '<think>음</think>{"issues":[{"n":1,"error_type":"overclaim","article_id":"","fix":"f"}]}'
+        content = ('<think>음</think>{"checks":[{"n":1,"basis":"","verdict":"issue","error_type":"overclaim","fix":"f"},'
+                   '{"n":2,"basis":"law:형사소송법:제245조의7","verdict":"ok","error_type":"none","fix":""}]}')
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
     _mock(monkeypatch, handler)
     rv = OpenAICompatReviewer("groq", "k", "qwen/qwen3.8-27b", "https://x.test/v1", {"reasoning_effort": "none"})
-    out = asyncio.run(rv.review("질문 010-1234-5678", ["문장"], [A1]))
-    assert out.issues[0].error_type == "overclaim"
+    out = asyncio.run(rv.review("질문 010-1234-5678", ["문장", "둘째"], [A1]))
+    assert [i.n for i in out.issues] == [1] and out.issues[0].error_type == "overclaim"  # ok 판정은 버림
     b = sent[0]
     assert b["response_format"]["json_schema"]["strict"] is True
     assert b["reasoning_effort"] == "none"
@@ -180,3 +181,12 @@ def test_http_reviewer_bad_json(monkeypatch):
 def test_split_sentences():
     s = review.split_sentences("첫 문장이에요. 둘째예요!\n셋째", ["할 일 하나", " "])
     assert s == ["첫 문장이에요.", "둘째예요!", "셋째", "할 일 하나"]
+
+
+def test_no_articles_means_pending_not_passed():
+    """12/3 폰 테스트: 조문을 하나도 못 찾았는데 '고칠 문장이 없었어요'로 나옴 → 검토 보류"""
+    rv = FakeReviewer()
+    c = client(rv, router=qa_router, llm=QaLLM(), arts=())
+    body = c.post("/ask", json={"question": "배상명령이 뭐예요?"}).json()
+    assert body["review"]["status"] == "pending" and "조문" in body["review"]["reason"]
+    assert rv.seen == []  # 검토 AI 를 부르지도 않음
