@@ -29,3 +29,7 @@ flutter:
     - family: DoHyeon
       fonts:
         - asset: assets/fonts/DoHyeon-Regular.ttf
+
+# image(pdf·printing 이 씀)가 archive 의 decodeLazy 를 쓰는데, 옛 archive(4.0.x)가 잡히면 빌드가 깨진다 (12/3 노트북에서 확인).
+dependency_overrides:
+  archive: ^4.7.1
