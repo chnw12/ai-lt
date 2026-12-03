@@ -32,7 +32,8 @@ class FakeLLM:
         self.seen.append(user)
         if schema is IntakeOut:
             return IntakeOut(summary="중고거래 후 연락 두절", event_type="불송치 통지 받음",
-                             search_queries=["형사소송법 제999조", "010-1234-5678"], missing_info=[])
+                             search_queries=["형사소송법 제999조", "010-1234-5678"], missing_info=[],
+                             fraud_type="secondhand", sub_label="", sub_tips=[])
         return self.draft
 
 
@@ -218,7 +219,7 @@ def test_repealed_article_from_ai_is_renamed():
         async def ask(self, system, user, schema, max_tokens=4000):
             if schema is IntakeOut:
                 return IntakeOut(summary="불기소 통지", event_type="불기소 통지 받음",
-                                 search_queries=["검찰청법 제10조"], missing_info=[])
+                                 search_queries=["검찰청법 제10조"], missing_info=[], fraud_type="other", sub_label="", sub_tips=[])
             return self.draft
 
     app = FastAPI()
@@ -228,3 +229,69 @@ def test_repealed_article_from_ai_is_renamed():
     body = TestClient(app).post("/counsel", json={"stage": "prosecution", "message": "질문"}).json()
     step = next(s for s in body["how_made"] if s["name"] == "법령·판례 조회")
     assert "검찰청법" not in step["did"]
+
+
+def test_fraud_type_adds_tips_and_queries():
+    client, llm = make_client(GOOD)
+    body = client.post("/counsel", json={
+        "stage": "beforeReport", "message": "검찰이라며 돈을 보내라 했어요", "fraud_type": "phishing",
+    }).json()
+    assert body["fraud_type"] == "phishing" and body["fraud_label"].startswith("보이스피싱")
+    assert any("지급정지" in t for t in body["type_tips"])
+    assert "보이스피싱" in llm.seen[1]
+
+
+def test_fraud_type_normalize_and_late_stage():
+    from counsel.fraud_types import normalize
+    assert normalize(None) == "other" and normalize("모름") == "other"
+    assert normalize("중고거래") == "secondhand" and normalize("INVEST") == "invest"
+    from counsel.fraud_types import TYPE_TIPS
+    assert any("더치트" in t for t in TYPE_TIPS["secondhand"])
+    client, _ = make_client(GOOD)
+    body = client.post("/counsel", json={"stage": "trial", "message": "재판 중"}).json()
+    # 재판 단계에서는 유형별 "먼저 챙길 것"을 보여주지 않는다
+    assert body["fraud_type"] == "secondhand" and body["type_tips"] == []
+
+
+def test_fraud_type_help_list():
+    client, _ = make_client(GOOD)
+    body = client.post("/counsel", json={"stage": "police", "message": "전세 보증금", "fraud_type": "jeonse"}).json()
+    assert body["fraud_type"] == "jeonse" and not body["tips_by_ai"]
+    assert any(h["name"].startswith("대한법률구조공단") for h in body["type_help"])
+
+
+def test_all_types_have_tips_and_safe_text():
+    import re
+    from counsel.fraud_types import TYPES, normalize
+    assert len(TYPES) == 16  # 15개 + 기타
+    for k, t in TYPES.items():
+        assert normalize(k) == k
+        if k == "other":
+            continue
+        assert 2 <= len(t.tips) <= 3 and t.help, k
+        for tip in t.tips:  # 기한 숫자는 코드 글에 쓰지 않는다
+            assert not re.search(r"\d+\s*(일|개월)\s*이내", tip), (k, tip)
+    assert normalize("몸캠 협박") == "sextortion" and normalize("택배 문자 링크") == "smishing"
+
+
+def test_other_type_uses_ai_tips_with_label_and_checks():
+    class OtherLLM(FakeLLM):
+        async def ask(self, system, user, schema, max_tokens=4000):
+            self.seen.append(user)
+            if schema is IntakeOut:
+                return IntakeOut(summary="명의도용", event_type="명의도용 대출", search_queries=[], missing_info=[],
+                                 fraud_type="other", sub_label="명의도용 대출",
+                                 sub_tips=["대출 받은 금융회사에 명의도용 신고하기", "형법 제999조로 무조건 처벌돼요",
+                                           "30일 이내에 이의 제기하기"])
+            return self.draft
+
+    app = FastAPI()
+    app.include_router(counsel_router)
+    app.dependency_overrides[get_llm] = lambda: OtherLLM(GOOD)
+    app.dependency_overrides[get_law_source] = lambda: StaticLawSource([A1, A2])
+    body = TestClient(app).post("/counsel", json={"stage": "beforeReport", "message": "내 이름으로 대출이"}).json()
+    assert body["fraud_type"] == "other" and body["fraud_label"] == "명의도용 대출"
+    assert body["tips_by_ai"] is True
+    tips = " ".join(body["type_tips"])
+    assert "금융회사에 명의도용 신고" in tips
+    assert "제999조" not in tips and "무조건" not in tips and "30일" not in tips

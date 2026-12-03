@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import json
+import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check
+from . import citation_check, fraud_types
 from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
@@ -48,6 +49,9 @@ class IntakeOut(BaseModel):
     event_type: str = Field(description="예: 송금 후 연락 두절, 불송치 통지 받음")
     search_queries: list[str] = Field(description='더 조회할 조문 0~3개. "법령명 제N조" 형태만 (예: "형사소송법 제260조")')
     missing_info: list[str] = Field(description="안내에 꼭 필요한데 아직 모르는 것 0~2개")
+    fraud_type: str = Field(description="사기 유형 키 하나 (목록은 입력에 있음). 어디에도 안 맞으면 other")
+    sub_label: str = Field(description="other 일 때만: 세부 유형 이름 (예: 명의도용 대출). 아니면 빈 글")
+    sub_tips: list[str] = Field(description="other 일 때만: 그 유형에서 피해자가 먼저 할 일 2~3개, 한 줄씩. 기한 숫자·조문 번호 쓰지 말 것. 아니면 빈 목록")
 
 
 class CiteOut(BaseModel):
@@ -74,6 +78,7 @@ INTAKE_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '접수 정리' 
 사용자 글은 이미 이름·연락처·계좌가 ■■■ 로 가려져 있다. 가린 내용을 추측하지 마라.
 법률 판단이나 결과 예측은 하지 않는다. 지정된 JSON 칸만 채운다.
 search_queries 에는 확인해 볼 조문을 "법령명 제N조" 형태로만 쓴다(예: "형사소송법 제260조").
+fraud_type 은 입력의 '유형 목록' 키 중 하나. 어디에도 안 맞으면 other 로 하고 sub_label·sub_tips 를 채운다.
 확실하지 않으면 비워라. 실제로 있는 조문인지는 서버가 법제처에서 확인한다."""
 
 DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성' 담당 상담사다. 쉬운 한국어, 존댓말, 짧게.
@@ -112,6 +117,8 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     intake_input = json.dumps(
         {
             "지금 단계": STAGE_LABEL[stage],
+            "유형 목록": fraud_types.TYPE_MENU,
+            "사용자가 고른 유형": req.fraud_type or "모름",
             "통지서 받음": req.event == "notice",
             "사건 요약": summary_in,
             "이번에 한 말": message,
@@ -121,6 +128,14 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     )
     intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
     steps.append(AgentStep(name="접수 정리", did=f"'{intake.event_type}'(으)로 정리"))
+
+    ftype = fraud_types.normalize(req.fraud_type or intake.fraud_type)
+    early = stage in ("beforeReport", "police")
+    # 15개 유형에 안 맞으면 같은 호출에서 AI 가 낸 세부 유형·할 일을 쓴다 (규칙 확인 안 됨 → 앱에 "AI가 정리한 안내")
+    tips_by_ai = ftype == "other" and early and bool(intake.sub_tips)
+    fraud_label = fraud_types.FRAUD_LABEL[ftype]
+    if ftype == "other" and intake.sub_label.strip():
+        fraud_label = redact(intake.sub_label.strip())[0][:30]
 
     # 2) 증거·타임라인 (규칙)
     missing = [e.label for e in req.evidence if not e.have]
@@ -134,12 +149,13 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
 
     # 3) 법령 조회 (MCP). 검색어도 한 번 더 가린다.
     queries: list[str] = []
-    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + intake.search_queries:
+    type_q = fraud_types.TYPE_QUERIES.get(ftype, []) if early else []
+    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + type_q + intake.search_queries:
         q = redact(q)[0].strip()
         q = RENAMED.get(q, q)
         if q and "■" not in q and q not in queries:
             queries.append(q)
-    queries = queries[:6]
+    queries = queries[:7]
     auths: dict[str, Authority] = {}
     lookup_failed = False
     for q in queries:
@@ -163,6 +179,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
     # 4) 대응안 작성 (AI)
     draft_input = (
         f"지금 단계: {stage_label}\n"
+        f"사기 유형: {fraud_label}. {fraud_types.TYPE_HINT.get(ftype, '')}\n"
         f"사건 정리: {intake.summary}\n"
         f"이번에 한 말: {message}\n"
         f"타임라인: {json.dumps([f'{d} {c}' + (' (예정)' if p else '') for d, c, p in tl_sorted], ensure_ascii=False)}\n"
@@ -191,6 +208,13 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         )
     )
 
+    # AI 가 낸 할 일도 인용 확인과 같은 규칙으로 거른다 (조회 안 된 조문 번호·단정 표현 제거, 숫자 기한 금지)
+    ai_tips: list[str] = []
+    if tips_by_ai:
+        tip_chk = citation_check.check(auth_list, [], [], "", [redact(t)[0] for t in intake.sub_tips][:3])
+        ai_tips = [t for t in tip_chk.todo if not re.search(r"\d+\s*(?:일|개월|년)\s*(?:이내|안에|내)", t)]
+        tips_by_ai = bool(ai_tips)
+
     doc_hint = "이의신청서" if req.event == "notice" and stage == "police" else DOC_HINT[stage]
     questions = [redact(q)[0] for q in draft.questions][:2]
 
@@ -205,4 +229,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         doc_hint=doc_hint,
         how_made=steps,
         removed_claims=checked.removed,
+        fraud_type=ftype,
+        fraud_label=fraud_label,
+        type_tips=ai_tips if tips_by_ai else (fraud_types.TYPE_TIPS.get(ftype, []) if early else []),
+        type_help=fraud_types.help_for(ftype) if early else [],
+        tips_by_ai=tips_by_ai,
     )
