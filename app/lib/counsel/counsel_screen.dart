@@ -16,6 +16,7 @@ import '../ui/dot_scenes.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
 import 'redactor.dart';
+import 'review_box.dart';
 
 /// 1:1 상담 화면 (목업 V1-Counsel).
 /// 보는 방식만 두 가지: 도트 상담실 / 글로만 보기. 바꿔도 입력한 내용은 그대로.
@@ -661,6 +662,10 @@ class _CounselScreenState extends State<CounselScreen> {
                 child: Text('· ${c.title}: "${c.quote}"',
                     style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
               ),
+          ],
+          if (a.review != null) ...[
+            const SizedBox(height: 8),
+            ReviewBox(a.review!),
           ],
           if (a.questions.isNotEmpty) ...[
             const SizedBox(height: 8),

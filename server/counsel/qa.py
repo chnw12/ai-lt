@@ -1,7 +1,7 @@
 """일반 법률 질문 채팅 (5주차). POST /ask
 
 "배상명령이 뭐예요?" 같은 일반 절차 질문에 답한다. 내 사건 상담은 /counsel 이 맡는다.
-흐름: 질문 정리(AI) → 법령 조회 → 답변(AI) → 인용 확인(규칙, 상담과 같은 코드)
+흐름: 질문 정리(AI) → 법령 조회 → 답변(AI) → 인용 확인(규칙, 상담과 같은 코드) → 교차검토(다른 AI)
 이 파일을 빼려면: __init__.py 와 main.py 에서 qa_router 를 지우면 된다.
 """
 from __future__ import annotations
@@ -11,13 +11,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check
+from . import citation_check, review
 from .law_source import Authority, LawSource
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import RENAMED, CiteOut, _authorities_block
 from .redact import redact
-from .router import get_law_source, get_llm
-from .schemas import DISCLAIMER, Citation
+from .router import get_law_source, get_llm, get_reviewer
+from .schemas import DISCLAIMER, Citation, ReviewResult
 
 
 class QaTurn(BaseModel):
@@ -36,6 +36,7 @@ class AskResponse(BaseModel):
     suggestions: list[str]  # 이어서 물어볼 만한 질문 (버튼)
     scope: Literal["general", "my_case", "off_topic"]
     removed_claims: int
+    review: ReviewResult | None = None
     disclaimer: str = DISCLAIMER
 
 
@@ -71,7 +72,7 @@ MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상�
 router = APIRouter(tags=["qa"])
 
 
-async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskResponse:
+async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-4:]]
     plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
@@ -99,6 +100,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskRe
         max_tokens=2000,
     )
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
+    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
+                                 review.pick_articles(auth_list, [c.id for c in checked.citations]))
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,
@@ -106,14 +109,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskRe
         suggestions=[redact(s)[0] for s in out.suggestions][:3],
         scope=scope,  # type: ignore[arg-type]
         removed_claims=checked.removed,
+        review=rv,
     )
 
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(req: AskRequest, llm: StructuredLLM = Depends(get_llm),
-              laws: LawSource = Depends(get_law_source)) -> AskResponse:
+              laws: LawSource = Depends(get_law_source),
+              reviewer=Depends(get_reviewer)) -> AskResponse:
     try:
-        return await run_ask(req, llm, laws)
+        return await run_ask(req, llm, laws, reviewer)
     except LLMBusy:
         raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 물어봐 주세요.")
     except LLMRefused:

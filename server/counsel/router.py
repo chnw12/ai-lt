@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .law_source import LawSource
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import run_counsel
+from .review import NoReviewer, Reviewer
 from .schemas import CounselRequest, CounselResponse
 
 router = APIRouter(tags=["counsel"])
@@ -20,14 +21,20 @@ def get_law_source() -> LawSource:
     raise RuntimeError("get_law_source 가 연결되지 않았어요")
 
 
+def get_reviewer() -> Reviewer | NoReviewer:
+    """교차검토 AI. main.py 가 make_reviewer() 로 끼운다. 안 끼우면 검토 없음."""
+    return NoReviewer()
+
+
 @router.post("/counsel", response_model=CounselResponse)
 async def counsel(
     req: CounselRequest,
     llm: StructuredLLM = Depends(get_llm),
     laws: LawSource = Depends(get_law_source),
+    reviewer: Reviewer | NoReviewer = Depends(get_reviewer),
 ) -> CounselResponse:
     try:
-        return await run_counsel(req, llm, laws)
+        return await run_counsel(req, llm, laws, reviewer)
     except LLMBusy:
         raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 시도해 주세요.")
     except LLMRefused:

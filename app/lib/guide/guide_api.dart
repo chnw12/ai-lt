@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../counsel/counsel_api.dart';
+import '../counsel/review_box.dart';
 
 /// 수사·재판 결과 (서버 followup.py 의 OUTCOMES 와 같은 이름)
 enum Outcome {
@@ -66,12 +67,13 @@ class FollowupAnswer {
 }
 
 class QaAnswer {
-  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer);
+  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review]);
   final String answer;
   final List<Citation> citations;
   final List<String> suggestions;
   final String scope; // general | my_case | off_topic
   final String disclaimer;
+  final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
 
   factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
         j['answer'] as String,
@@ -82,6 +84,7 @@ class QaAnswer {
         (j['suggestions'] as List).cast<String>(),
         j['scope'] as String,
         j['disclaimer'] as String,
+        ReviewInfo.fromJson(j['review']),
       );
 }
 

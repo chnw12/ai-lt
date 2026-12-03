@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../data/models.dart';
+import 'review_box.dart';
 
 /// 서버 주소. 실행할 때 --dart-define=API_BASE=https://... 로 바꾼다.
 /// 기본은 오라클 서버. 내 PC 서버로 시험할 때: --dart-define=API_BASE=http://10.0.2.2:8000
@@ -84,6 +85,7 @@ class CounselAnswer {
     required this.disclaimer,
     this.fraudLabel,
     this.typeTips = const [],
+    this.review,
   });
 
   final String stageLabel;
@@ -97,6 +99,7 @@ class CounselAnswer {
   final String disclaimer;
   final String? fraudLabel; // 사기 유형 (5주차). 서버가 "기타"로 판단하면 null
   final List<String> typeTips; // 유형별 먼저 챙길 것 (규칙으로 만든 글)
+  final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
 
   factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
         stageLabel: j['stage_label'] as String,
@@ -123,6 +126,7 @@ class CounselAnswer {
             ? null
             : j['fraud_label'] as String?,
         typeTips: ((j['type_tips'] as List?) ?? const []).cast<String>(),
+        review: ReviewInfo.fromJson(j['review']),
       );
 }
 

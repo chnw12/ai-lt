@@ -1,7 +1,7 @@
 """상담 한 번의 흐름. 순서는 코드가 정하고, AI 는 정해진 칸만 채운다.
 
 접수 정리(AI) → 증거·타임라인(규칙) → 법령 조회(MCP) → 대응안 작성(AI) → 인용 확인(규칙)
-(교차검토는 이번 일정에서 뺌. 2026-12-01 결정)
+→ 교차검토(다른 회사 AI, review.py. 실패해도 답은 나가고 '검토 보류'만 표시)
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import json
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types
+from . import citation_check, fraud_types, review
 from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
@@ -98,7 +98,7 @@ def _authorities_block(auths: list[Authority]) -> str:
     return "\n\n".join(f"[id={a.id}] {a.title}\n{a.text[:1500]}" for a in auths)
 
 
-async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) -> CounselResponse:
+async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> CounselResponse:
     steps: list[AgentStep] = []
 
     # 0) 서버에서 한 번 더 가리기
@@ -198,6 +198,17 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         )
     )
 
+    # 6) 교차검토 (다른 AI). 규칙 검사를 통과한 글만 본다.
+    rv = await review.run_review(
+        reviewer,
+        message,
+        review.split_sentences(checked.reply, checked.todo),
+        review.pick_articles(auth_list, [c.id for c in checked.citations]),
+    )
+    if rv.status != "off":
+        did, st = review.step_text(rv)
+        steps.append(AgentStep(name="교차검토", did=did, status=st))
+
     doc_hint = "이의신청서" if req.event == "notice" and stage == "police" else DOC_HINT[stage]
     questions = [redact(q)[0] for q in draft.questions][:2]
 
@@ -215,4 +226,5 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         fraud_type=ftype,
         fraud_label=fraud_types.FRAUD_LABEL[ftype],
         type_tips=fraud_types.TYPE_TIPS.get(ftype, []) if stage in ("beforeReport", "police") else [],
+        review=rv,
     )
