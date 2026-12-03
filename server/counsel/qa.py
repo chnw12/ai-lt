@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import citation_check, review
-from .law_source import Authority, LawSource
+from .law_source import TELECOM_LAW, Authority, LawSource
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import RENAMED, CiteOut, _authorities_block
 from .redact import redact
@@ -55,11 +55,11 @@ class AnswerOut(BaseModel):
 
 PLAN_SYSTEM = """너는 사기 피해자용 법률 절차 안내 앱의 '질문 정리' 담당이다.
 질문을 보고 scope 를 고르고, 답에 필요한 조문을 "법령명 제N조" 형태로만 0~3개 적는다(예: "형사소송법 제223조").
-법령명은 줄임말 말고 정식 이름 전체로 쓴다(예: "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조").
+법령명은 줄임말 말고 정식 이름 전체로 쓴다(예: "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법 제3조").
 확실하지 않으면 비워라. 실제 조문인지는 서버가 법제처에서 확인한다."""
 
 # 질문에 이 말이 있으면 AI 가 조문을 못 골라도 기본으로 조회한다 (번호는 출발점, 글은 법제처 원문만 씀)
-_TELECOM = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+_TELECOM = TELECOM_LAW
 TOPIC_QUERIES: list[tuple[tuple[str, ...], list[str]]] = [
     (("환급", "지급정지", "보이스피싱", "피해구제", "사기이용계좌"),
      [f"{_TELECOM} 제3조", f"{_TELECOM} 제4조", f"{_TELECOM} 제5조", f"{_TELECOM} 제9조", f"{_TELECOM} 제10조"]),

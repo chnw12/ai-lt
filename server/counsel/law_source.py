@@ -20,6 +20,27 @@ from typing import Any, Protocol
 import httpx
 
 
+_OC_PARAM = re.compile(r"(OC=)[^&\s\"']+", re.I)
+
+
+def mask_oc(text: str) -> str:
+    """법제처 인증값(OC)을 글에서 가린다. 주소가 로그·오류 글에 그대로 찍히지 않게."""
+    return _OC_PARAM.sub(r"\1***", text)
+
+
+class _MaskOC(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            record.msg = mask_oc(record.getMessage())
+            record.args = ()
+        except Exception:
+            pass
+        return True
+
+
+for _name in ("httpx", "httpcore"):  # httpx 가 요청 주소를 INFO 로 찍는다
+    logging.getLogger(_name).addFilter(_MaskOC())
+
 log = logging.getLogger("counsel.law")  # 법령 이름·조문 번호·오류 종류만 남긴다(사용자 글은 여기 오지 않음)
 
 
@@ -40,11 +61,14 @@ _REF = re.compile(r"^\s*(?P<law>[가-힣A-Za-z0-9·ㆍ\s]+?(?:법|법률|령|규
 
 # AI 가 줄임말로 쓰는 법령 이름 → 법제처 정식 이름. 법제처 검색은 이름이 정확히 같아야 찾는다(12/3 폰 테스트:
 # "보이스피싱 피해금 환급" 질문에서 조문을 하나도 못 찾음).
+# 법제처 현행 이름이 바뀌었다: "피해금 환급" → "피해자산 환급" (12/3 서버에서 확인). 옛 이름·줄임말은 모두 현행 이름으로.
+TELECOM_LAW = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
 LAW_ALIASES = {
-    "통신사기피해환급법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
-    "전기통신금융사기피해환급법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
-    "전기통신금융사기 피해금 환급에 관한 특별법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
-    "보이스피싱법": "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법",
+    "통신사기피해환급법": TELECOM_LAW,
+    "전기통신금융사기피해환급법": TELECOM_LAW,
+    "전기통신금융사기 피해금 환급에 관한 특별법": TELECOM_LAW,
+    "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법": TELECOM_LAW,
+    "보이스피싱법": TELECOM_LAW,
     "소송촉진법": "소송촉진 등에 관한 특례법",
     "소촉법": "소송촉진 등에 관한 특례법",
     "형소법": "형사소송법",
@@ -116,6 +140,7 @@ class LawGoKrSource:
         self._oc = oc or os.environ["LAW_OC"]
         self._client = client or httpx.AsyncClient(timeout=15)
         self._mst_cache: dict[str, str | None] = {}
+        self._official: dict[str, str] = {}  # 찾는 이름 → 법제처가 돌려준 정식 이름 (화면·인용에는 이 이름을 쓴다)
         self._law_cache: dict[str, list[dict]] = {}
 
     async def _search_laws(self, query: str) -> list[dict]:
@@ -158,6 +183,8 @@ class LawGoKrSource:
             current = [it for it in exact if it.get("현행연혁코드", "현행") == "현행"] or exact
             if current:
                 mst = str(current[0].get("법령일련번호") or "") or None
+                if mst and current[0].get("법령명한글"):
+                    self._official[law_name] = current[0]["법령명한글"]
                 break
         if not mst:
             log.warning("법제처에서 법령을 못 찾음: %s", law_name)
@@ -175,14 +202,15 @@ class LawGoKrSource:
             self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
         return self._law_cache[mst]
 
-    @staticmethod
-    def _authority(law: str, u: dict) -> Authority:
+    def _authority(self, law: str, u: dict) -> Authority:
+        """id 는 찾은 이름(law) 기준으로 두고(조회 결과 대조용), 사용자에게 보이는 제목·주소는 법제처 정식 이름으로."""
+        name = self._official.get(law, law)
         no = int(u.get("조문번호"))
         sub = int(u["조문가지번호"]) if u.get("조문가지번호") else None
         label = article_label(no, sub)
-        title = f"{law} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
+        title = f"{name} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
         return Authority(id=f"law:{law}:{label}", title=title, text=_flatten_article(u),
-                         url=f"https://www.law.go.kr/법령/{law}/{label}")
+                         url=f"https://www.law.go.kr/법령/{name}/{label}")
 
     async def search(self, query: str, limit: int = 3) -> list[Authority]:
         ref = parse_ref(query)

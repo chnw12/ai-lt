@@ -1,14 +1,14 @@
 """법제처 조회가 이 서버에서 되는지 확인하는 점검 도구 (사용자 데이터는 안 쓰고 법령 이름만 보냄).
 
 사용:  cd /opt/ai-lt/server && set -a && . /etc/ai-lt/env && set +a
-       .venv/bin/python deploy/check_law.py "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법" 환급 피해구제
+       .venv/bin/python deploy/check_law.py "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법" 환급 피해구제
 첫 칸은 법령 이름, 뒤는 조문 제목·내용에서 찾을 말(여러 개 가능). 키(LAW_OC)는 출력하지 않는다.
 """
 import asyncio
 import logging
 import sys
 
-from counsel.law_source import LawGoKrSource, canonical_law
+from counsel.law_source import LawGoKrSource, canonical_law, mask_oc
 
 
 async def main(law: str, kws: list[str]) -> None:
@@ -19,7 +19,7 @@ async def main(law: str, kws: list[str]) -> None:
     try:
         mst = await src._find_mst(law)
     except Exception as e:
-        print(f"   → 조회 오류: {type(e).__name__}: {str(e)[:150]}")
+        print(f"   → 조회 오류: {type(e).__name__}: {mask_oc(str(e))[:150]}")
         return
     print(f"   → 일련번호: {mst or '못 찾음'}")
     if not mst:

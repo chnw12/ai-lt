@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .law_source import TELECOM_LAW  # 법제처 현행 법령 이름은 law_source 한 곳에서만 적는다
+
 # 도움받을 곳 (이름, 연락처, 하는 일). 번호는 2026-12 기준, 확인된 것만.
 POLICE = ("경찰 112", "112", "돈을 보낸 직후라면 바로 신고하고 지급정지를 요청해요")
 FSS = ("금융감독원", "1332", "지급정지·피해구제 절차, 불법금융 신고")
@@ -40,7 +42,6 @@ class FraudType:
     keywords: tuple[str, ...] = ()  # AI 가 한글로 답했을 때 맞춰 보는 말
 
 
-TELECOM_LAW = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
 
 TYPES: dict[str, FraudType] = {
     "secondhand": FraudType(

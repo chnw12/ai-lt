@@ -68,8 +68,9 @@ def test_topic_queries_and_alias_find_refund_law():
     from counsel.law_source import parse_ref
     from counsel.qa import topic_queries
 
-    law = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+    law = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
     assert parse_ref("통신사기피해환급법 제3조") == (law, 3, None)
+    assert parse_ref("전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조") == (law, 3, None)  # 옛 이름도 현행 이름으로
     assert parse_ref("소촉법 제25조") == ("소송촉진 등에 관한 특례법", 25, None)
     qs = topic_queries("보이스피싱 피해금 환급은 며칠 안에 신청해야 하나요")
     assert f"{law} 제3조" in qs
@@ -94,7 +95,7 @@ def test_topic_queries_and_alias_find_refund_law():
 
 def test_topic_search_when_numbers_fail():
     """번호로 못 찾아도(번호 개정·AI 오류) 그 법에서 주제로 조문을 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문)"""
-    law = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+    law = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
     refund = Authority(id=f"law:{law}:제99조", title=f"{law} 제99조(피해금 환급)", text="피해금 환급을 신청할 수 있다.")
     police = Authority(id="law:형사소송법:제237조", title="형사소송법 제237조(고소의 방식)", text="고소는 검사 또는 사법경찰관에게 하여야 한다.")
 
