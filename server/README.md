@@ -21,7 +21,10 @@ deploy/              systemd, Caddy 예시
 5. 대응안 작성 (AI): 지금 할 일 3개, 근거, 기한 후보
 6. 인용 확인 (규칙): 받아온 원문에 **그대로 있는** 문장·기한만 통과. 지어낸 조문 번호, "무조건" 같은 단정 표현은 지움
 
-교차검토(다른 모델)는 이번 일정에서 뺐어요. AI는 한 제공사만 있으면 돼요.
+7. 교차검토 (다른 회사 AI, `counsel/review.py`): 규칙 검사를 통과한 답을 문장 번호를 붙여 조문 원문과 함께 보냄.
+   조문은 있지만 결론을 뒷받침하지 않는 문장, 빠진 요건·예외, 옛 내용, 과장 표현을 표시하고 고친 문장을 받음.
+   검토 AI 가 고른 조문 id 는 서버가 다시 대조해서, 없는 id 면 그 지적은 '검토 보류'. 답을 막지는 않음.
+   키가 없거나 한도(429)·오류면 답은 그대로 나가고 '검토 보류'만 표시.
 
 ## 5주차에 붙인 기능 (라우터가 따로라 main.py 에서 한 줄씩 뺄 수 있음)
 
@@ -32,7 +35,14 @@ deploy/              systemd, Caddy 예시
 | `POST /ask` | 일반 법률 질문 답변 | 2번 (질문 정리, 답변) | `qa_router` |
 | `POST /draft` | 서류 초안 본문 다듬기 | 1번 | `draft_router` |
 
-교차검토(다른 AI 가 한 번 더 보기)는 아직 없음. 유료 API 를 넣은 뒤 `/counsel`·`/draft` 끝에 붙이면 된다.
+| 교차검토 (`/counsel`·`/ask` 끝) | 다른 회사 AI 가 답을 조문과 대조 | 1번 (Groq 무료, 실패해도 답은 나감) | env `REVIEW_PROVIDER=none` |
+
+교차검토 설정 (env):
+- 기본 `REVIEW_PROVIDER=auto`: `GROQ_API_KEY` 가 있으면 Groq `qwen/qwen3.8-27b`, 없고 `OPENROUTER_API_KEY` 가 있으면 OpenRouter `nvidia/nemotron-3.5-super-vl:free`.
+- 유료로 바꿀 때: `REVIEW_PROVIDER=openai`, `OPENAI_API_KEY`, `REVIEW_MODEL=gpt-6.1-terra` (질문 채팅만 싸게 하려면 `gpt-6-luna`). 코드 수정 없음.
+- 다른 OpenAI 호환 서비스: `REVIEW_BASE_URL`, `REVIEW_MODEL`, `REVIEW_API_KEY`.
+- Groq 무료 한도는 분당 8천 토큰·하루 20만 토큰이라, 조문은 5개·각 450자로 잘라 보냄(검토 1번 약 2~3천 토큰). 연달아 누르면 1분 안에 한도에 걸려 '검토 보류'가 뜰 수 있음.
+- `/health` 의 `review` 칸에 지금 쓰는 검토 AI 이름이 나옴 (키가 없으면 "(키 없음)").
 
 ## 내 PC에서 실행
 ```

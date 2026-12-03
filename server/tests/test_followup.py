@@ -68,3 +68,11 @@ def test_find_deadlines_skips_agency():
 
 def test_bad_outcome_rejected():
     assert client([]).post("/followup", json={"outcome": "nope"}).status_code == 422
+
+
+def test_find_deadlines_only_the_action_sentence():
+    """12/3 폰 테스트: 불송치 이의신청 기한이 3개월과 근거 없는 6개월 두 개로 나옴 → 이의신청 문장 하나만"""
+    a = Authority(id="law:형사소송법:제245조의7", title="형사소송법 제245조의7",
+                  text="① 고소인등은 이의를 신청할 수 있다.\n② 사법경찰관은 6개월 이내에 송부하여야 한다.\n"
+                       "③ 제1항의 이의신청은 통지를 받은 날부터 3개월 이내에 하여야 한다.\n④ 그 밖의 서류는 6개월간 보관한다.")
+    assert find_deadlines(a, "이의신청") == [("3개월 이내", "③ 제1항의 이의신청은 통지를 받은 날부터 3개월 이내에 하여야 한다.")]

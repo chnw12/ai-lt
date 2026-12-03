@@ -127,17 +127,24 @@ _SENT_SPLIT = re.compile(r"(?<=다\.)\s+|\n+")
 _PERIOD = re.compile(r"\d+\s*(?:일|개월|월|년)\s*(?:이내|내|안에|이 지나|을 경과|로 한다)?")
 
 
+# 기한 이름 → 그 문장에 꼭 있어야 하는 말. 같은 조문 안의 다른 기간(예: 다른 절차의 6개월)을 섞지 않으려고.
+_ACTION_WORD = {"이의신청": "이의신청", "항고": "항고", "재정신청": "재정신청", "배상명령 신청": "배상", "항소": "항소"}
+
+
 def find_deadlines(a: Authority, name: str) -> list[tuple[str, str]]:
-    """조문 원문에서 기간 글자가 든 문장을 찾는다. 기관이 지킬 기한 문장은 뺀다. (value, 문장)"""
-    out: list[tuple[str, str]] = []
+    """조문 원문에서 그 절차(name)의 기간이 든 문장 하나를 찾는다. 기관이 지킬 기한 문장은 뺀다. (value, 문장)
+    "이내"가 붙은 기간을 먼저 고른다(예: "3개월 이내에 하여야 한다")."""
+    word = _ACTION_WORD.get(name.split(" (")[0], name.split()[0])
+    found: list[tuple[str, str]] = []
     for sent in _SENT_SPLIT.split(a.text):
         sent = sent.strip()
-        if not sent or _AGENCY_SUBJECT.search(sent):
+        if not sent or _AGENCY_SUBJECT.search(sent) or word not in sent.replace(" ", ""):
             continue
         m = _PERIOD.search(sent)
         if m and re.search(r"(?:일|개월|년)", m.group(0)):
-            out.append((m.group(0).strip(), sent))
-    return out[:2]
+            found.append((m.group(0).strip(), sent))
+    found.sort(key=lambda x: "이내" not in x[0])
+    return found[:1]
 
 
 class FollowupRequest(BaseModel):

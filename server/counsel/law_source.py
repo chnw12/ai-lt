@@ -9,6 +9,8 @@ AI 는 여기서 받은 조문 원문 안의 문장만 인용할 수 있다 (cit
 """
 from __future__ import annotations
 
+import difflib
+import logging
 import os
 import re
 import shlex
@@ -16,6 +18,30 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+
+
+_OC_PARAM = re.compile(r"(OC=)[^&\s\"']+", re.I)
+
+
+def mask_oc(text: str) -> str:
+    """법제처 인증값(OC)을 글에서 가린다. 주소가 로그·오류 글에 그대로 찍히지 않게."""
+    return _OC_PARAM.sub(r"\1***", text)
+
+
+class _MaskOC(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            record.msg = mask_oc(record.getMessage())
+            record.args = ()
+        except Exception:
+            pass
+        return True
+
+
+for _name in ("httpx", "httpcore"):  # httpx 가 요청 주소를 INFO 로 찍는다
+    logging.getLogger(_name).addFilter(_MaskOC())
+
+log = logging.getLogger("counsel.law")  # 법령 이름·조문 번호·오류 종류만 남긴다(사용자 글은 여기 오지 않음)
 
 
 @dataclass(frozen=True)
@@ -33,11 +59,39 @@ class LawSource(Protocol):
 _REF = re.compile(r"^\s*(?P<law>[가-힣A-Za-z0-9·ㆍ\s]+?(?:법|법률|령|규칙))\s*제\s*(?P<no>\d+)\s*조(?:\s*의\s*(?P<sub>\d+))?\s*$")
 
 
+# AI 가 줄임말로 쓰는 법령 이름 → 법제처 정식 이름. 법제처 검색은 이름이 정확히 같아야 찾는다(12/3 폰 테스트:
+# "보이스피싱 피해금 환급" 질문에서 조문을 하나도 못 찾음).
+# 법제처 현행 이름이 바뀌었다: "피해금 환급" → "피해자산 환급" (12/3 서버에서 확인). 옛 이름·줄임말은 모두 현행 이름으로.
+TELECOM_LAW = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
+LAW_ALIASES = {
+    "통신사기피해환급법": TELECOM_LAW,
+    "전기통신금융사기피해환급법": TELECOM_LAW,
+    "전기통신금융사기 피해금 환급에 관한 특별법": TELECOM_LAW,
+    "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법": TELECOM_LAW,
+    "보이스피싱법": TELECOM_LAW,
+    "소송촉진법": "소송촉진 등에 관한 특례법",
+    "소촉법": "소송촉진 등에 관한 특례법",
+    "형소법": "형사소송법",
+    "특경법": "특정경제범죄 가중처벌 등에 관한 법률",
+    "특정경제범죄법": "특정경제범죄 가중처벌 등에 관한 법률",
+    "범죄피해자보호법": "범죄피해자 보호법",
+    "정보통신망법": "정보통신망 이용촉진 및 정보보호 등에 관한 법률",
+    "전자상거래법": "전자상거래 등에서의 소비자보호에 관한 법률",
+    "유사수신법": "유사수신행위의 규제에 관한 법률",
+}
+_ALIAS_NOSPACE = {k.replace(" ", ""): v for k, v in LAW_ALIASES.items()}
+
+
+def canonical_law(name: str) -> str:
+    return _ALIAS_NOSPACE.get(name.replace(" ", ""), name)
+
+
 def parse_ref(query: str) -> tuple[str, int, int | None] | None:
     m = _REF.match(query)
     if not m:
         return None
-    return " ".join(m.group("law").split()), int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
+    law = canonical_law(" ".join(m.group("law").split()))
+    return law, int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
 
 
 def article_label(no: int, sub: int | None) -> str:
@@ -86,30 +140,55 @@ class LawGoKrSource:
         self._oc = oc or os.environ["LAW_OC"]
         self._client = client or httpx.AsyncClient(timeout=15)
         self._mst_cache: dict[str, str | None] = {}
+        self._official: dict[str, str] = {}  # 찾는 이름 → 법제처가 돌려준 정식 이름 (화면·인용에는 이 이름을 쓴다)
         self._law_cache: dict[str, list[dict]] = {}
+        self._info: dict[str, dict] = {}  # MST → 기본정보(시행일자 등). 점검 도구용
 
-    async def _find_mst(self, law_name: str) -> str | None:
-        """법령 이름이 정확히 같은 현행 법령의 일련번호.
-        "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다."""
-        if law_name in self._mst_cache:
-            return self._mst_cache[law_name]
-        want = law_name.replace(" ", "")
-        mst = None
+    async def _search_laws(self, query: str) -> list[dict]:
+        out: list[dict] = []
         for page in range(1, 4):
             r = await self._client.get(
                 f"{self.BASE}/lawSearch.do",
-                params={"OC": self._oc, "target": "law", "type": "JSON", "query": law_name,
+                params={"OC": self._oc, "target": "law", "type": "JSON", "query": query,
                         "display": 100, "page": page},
             )
             r.raise_for_status()
             laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+            out += laws
+            if len(laws) < 100:
+                break
+        return out
+
+    async def _find_mst(self, law_name: str) -> str | None:
+        """법령 이름이 같은 현행 법령의 일련번호.
+        "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다.
+        정확히 같은 이름이 없으면(띄어쓰기·'피해 방지' 같은 표기 차이) 가장 비슷한 이름을 쓴다(시행령·시행규칙 제외)."""
+        if law_name in self._mst_cache:
+            return self._mst_cache[law_name]
+        want = law_name.replace(" ", "")
+        mst = None
+        words = law_name.split()
+        queries = [law_name] + ([" ".join(words[:2])] if len(words) > 2 else [])
+        for q in queries:
+            laws = await self._search_laws(q)
             exact = [it for it in laws if (it.get("법령명한글") or "").replace(" ", "") == want]
+            if not exact:
+                near = [(difflib.SequenceMatcher(None, (it.get("법령명한글") or "").replace(" ", ""), want).ratio(), it)
+                        for it in laws
+                        if not (it.get("법령명한글") or "").endswith(("시행령", "시행규칙"))]
+                near = [x for x in near if x[0] >= 0.85]
+                if near:
+                    best = max(near, key=lambda x: x[0])[1]
+                    log.warning("법령 이름이 달라 가장 비슷한 것을 씀: 찾는 이름=%s → %s", law_name, best.get("법령명한글"))
+                    exact = [best]
             current = [it for it in exact if it.get("현행연혁코드", "현행") == "현행"] or exact
             if current:
                 mst = str(current[0].get("법령일련번호") or "") or None
+                if mst and current[0].get("법령명한글"):
+                    self._official[law_name] = current[0]["법령명한글"]
                 break
-            if len(laws) < 100:
-                break
+        if not mst:
+            log.warning("법제처에서 법령을 못 찾음: %s", law_name)
         self._mst_cache[law_name] = mst
         return mst
 
@@ -120,9 +199,22 @@ class LawGoKrSource:
                 params={"OC": self._oc, "target": "law", "type": "JSON", "MST": mst},
             )
             r.raise_for_status()
-            units = _as_list(r.json().get("법령", {}).get("조문", {}).get("조문단위"))
+            doc = r.json().get("법령", {})
+            if isinstance(doc.get("기본정보"), dict):
+                self._info[mst] = doc["기본정보"]
+            units = _as_list(doc.get("조문", {}).get("조문단위"))
             self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
         return self._law_cache[mst]
+
+    def _authority(self, law: str, u: dict) -> Authority:
+        """id 는 찾은 이름(law) 기준으로 두고(조회 결과 대조용), 사용자에게 보이는 제목·주소는 법제처 정식 이름으로."""
+        name = self._official.get(law, law)
+        no = int(u.get("조문번호"))
+        sub = int(u["조문가지번호"]) if u.get("조문가지번호") else None
+        label = article_label(no, sub)
+        title = f"{name} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
+        return Authority(id=f"law:{law}:{label}", title=title, text=_flatten_article(u),
+                         url=f"https://www.law.go.kr/법령/{name}/{label}")
 
     async def search(self, query: str, limit: int = 3) -> list[Authority]:
         ref = parse_ref(query)
@@ -138,17 +230,25 @@ class LawGoKrSource:
             u_sub = u.get("조문가지번호")
             if (str(u_sub) if u_sub else None) != (str(sub) if sub else None):
                 continue
-            label = article_label(no, sub)
-            title = f"{law} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
-            return [
-                Authority(
-                    id=f"law:{law}:{label}",
-                    title=title,
-                    text=_flatten_article(u),
-                    url=f"https://www.law.go.kr/법령/{law}/{label}",
-                )
-            ]
+            return [self._authority(law, u)]
         return []
+
+    async def search_topic(self, law: str, keywords: list[str], limit: int = 3) -> list[Authority]:
+        """조문 번호를 몰라도, 그 법의 조문 제목·내용에 키워드가 든 조문을 찾는다. (제목에 든 것을 먼저)
+        번호가 개정으로 바뀌었거나 AI 가 번호를 틀려도 주제로 찾을 수 있게 하는 보조 수단."""
+        law = canonical_law(law)
+        mst = await self._find_mst(law)
+        if not mst:
+            return []
+        scored: list[tuple[int, dict]] = []
+        for u in await self._articles(mst):
+            title = u.get("조문제목") or ""
+            body = _flatten_article(u)
+            score = 3 * sum(k in title for k in keywords) + sum(k in body for k in keywords)
+            if score:
+                scored.append((score, u))
+        scored.sort(key=lambda x: -x[0])
+        return [self._authority(law, u) for _, u in scored[:limit]]
 
 
 class McpLawSource:
@@ -205,6 +305,11 @@ class StaticLawSource:
 
     def __init__(self, authorities: list[Authority]) -> None:
         self._all = authorities
+
+    async def search_topic(self, law: str, keywords: list[str], limit: int = 3) -> list[Authority]:
+        law = canonical_law(law)
+        hits = [a for a in self._all if a.id.startswith(f"law:{law}:") and any(k in a.title or k in a.text for k in keywords)]
+        return hits[:limit]
 
     async def search(self, query: str, limit: int = 3) -> list[Authority]:
         ref = parse_ref(query)

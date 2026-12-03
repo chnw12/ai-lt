@@ -18,6 +18,7 @@ import '../ui/dot_scenes.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
 import 'redactor.dart';
+import 'review_box.dart';
 
 /// 1:1 상담 화면 (목업 V1-Counsel).
 /// 보는 방식만 두 가지: 도트 상담실 / 글로만 보기. 바꿔도 입력한 내용은 그대로.
@@ -73,6 +74,27 @@ class _CounselScreenState extends State<CounselScreen> {
   bool _answeredNotice = false; // 마지막 답변이 통지서 기준이었는지
   String? _fraudType; // 사용자가 고른 사기 유형 (null/'' 이면 서버 AI가 고름)
   final _answerKey = GlobalKey(); // 답변이 오면 답변 맨 위가 보이게 스크롤
+  String? _resumeTitle; // 이어하기로 연 사건 이름 (있으면 첫 인사 대신 이어서 묻기)
+  // 지금 상담에 붙어 있는 저장 사건. "처음부터"를 누르면 null 로 떼어서 새 이야기에 이전 사건 기록(금액·타임라인)이 섞이지 않게 한다.
+  late int? _caseId = widget.caseId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadResumed();
+  }
+
+  /// 이어하기: 저장한 사건의 단계에서 바로 이어간다 (12/3 폰 테스트: 첫 인사부터 다시 나옴)
+  Future<void> _loadResumed() async {
+    if (widget.repo == null || _caseId == null) return;
+    final b = await widget.repo!.load(_caseId!);
+    if (b == null || !mounted || _caseId == null || _step != _Step.start) return;
+    setState(() {
+      _resumeTitle = b.record.title;
+      _stage = b.record.stage;
+      _step = _Step.story;
+    });
+  }
 
   @override
   void dispose() {
@@ -88,9 +110,12 @@ class _CounselScreenState extends State<CounselScreen> {
         _Step.pickStage => '중간부터 오셔도 괜찮아요. 거기서부터 이어서 도와드릴게요.\n지금 어디까지 와 있나요?',
         _Step.story => _notice
             ? '통지서가 왔군요. 적힌 문구를 그대로 적어 주세요.'
-            : (_answer == null
-                ? '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.'
-                : '더 궁금한 게 있으면 적어 주세요.'),
+            : (_answer != null
+                ? '더 궁금한 게 있으면 적어 주세요.'
+                : _resumeTitle != null
+                    ? '"$_resumeTitle" 사건을 이어서 볼게요. 지금 위치는 "${_stage.label}"이에요.\n'
+                        '그 뒤로 생긴 일이나 궁금한 것을 적어 주세요. 저장한 사건 기록도 같이 볼게요.'
+                    : '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.'),
         _Step.confirm => '제가 이렇게 이해했어요. 맞는지 봐 주세요.\n맞으면 뒤에서 함께 일하는 팀에 확인을 맡길게요.',
         _Step.working => '잠깐만요. 팀에 확인을 맡겼어요.\n정리되면 바로 말씀드릴게요.',
         _Step.answer => '정리됐어요. 지금 할 일부터 말씀드릴게요.',
@@ -132,8 +157,8 @@ class _CounselScreenState extends State<CounselScreen> {
     String summary = '';
     List<TimelineEvent> timeline = const [];
     List<EvidenceItem> evidence = const [];
-    if (widget.repo != null && widget.caseId != null) {
-      final b = await widget.repo!.load(widget.caseId!);
+    if (widget.repo != null && _caseId != null) {
+      final b = await widget.repo!.load(_caseId!);
       if (b != null) {
         summary = _redactor.redact(b.record.summary).text;
         timeline = [
@@ -206,6 +231,8 @@ class _CounselScreenState extends State<CounselScreen> {
   }
 
   void _restart() => setState(() {
+        _resumeTitle = null;
+        _caseId = null;
         _step = _Step.start;
         _log.clear();
         _typed.clear();
@@ -357,6 +384,12 @@ class _CounselScreenState extends State<CounselScreen> {
           }));
         }
       case _Step.story:
+        if (_resumeTitle != null && _answer == null && !_notice) {
+          choices.add(_choice('단계가 바뀌었어요', small: true, onTap: () {
+            _say('단계가 바뀌었어요');
+            setState(() => _step = _Step.pickStage);
+          }));
+        }
         // 처음 이야기할 때 사기 유형을 직접 고를 수 있다 (선택. 안 고르면 상담사가 분류)
         if (_answer == null && !_notice) {
           choices.add(_choice(
@@ -488,7 +521,7 @@ class _CounselScreenState extends State<CounselScreen> {
         _row('지금 위치', _stage.label + (_notice ? ' · 통지서 받음' : '')),
         _row('말씀하신 내용', p.text),
         if (_fraudType != null) _row('사기 유형', fraudTypeLabel(_fraudType) ?? ''),
-        if (widget.caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
+        if (_caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
         const SizedBox(height: 6),
         Text(
           p.count > 0
@@ -539,8 +572,8 @@ class _CounselScreenState extends State<CounselScreen> {
   DocFacts _factsFromCounsel() => DocFacts(stage: _stage, saidInCounsel: List.of(_typed));
 
   Future<DocFacts> _facts() async {
-    if (widget.repo != null && widget.caseId != null) {
-      final b = await widget.repo!.load(widget.caseId!);
+    if (widget.repo != null && _caseId != null) {
+      final b = await widget.repo!.load(_caseId!);
       if (b != null) {
         return DocFacts(
           stage: _stage,
@@ -585,12 +618,12 @@ class _CounselScreenState extends State<CounselScreen> {
 
   void _openRecord(CounselAnswer a) {
     if (widget.repo == null) return;
-    if (widget.caseId != null) {
+    if (_caseId != null) {
       pxPush(
           context,
           (_) => CaseRecordScreen(
                 repo: widget.repo!,
-                caseId: widget.caseId!,
+                caseId: _caseId!,
                 todo: a.todo,
                 saidInCounsel: List.of(_typed),
                 notice: _answeredNotice,
@@ -723,6 +756,10 @@ class _CounselScreenState extends State<CounselScreen> {
                     style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
               ),
           ],
+          if (a.review != null) ...[
+            const SizedBox(height: 8),
+            ReviewBox(a.review!),
+          ],
           if (a.questions.isNotEmpty) ...[
             const SizedBox(height: 8),
             for (final q in a.questions)
@@ -784,7 +821,7 @@ class _CounselScreenState extends State<CounselScreen> {
                 child: Row(children: [
                   Expanded(
                     child: Text(
-                        widget.caseId != null ? '내 사건 기록 (증거 목록·타임라인)' : '내 사건 기록 적기 (증거 목록·타임라인)',
+                        _caseId != null ? '내 사건 기록 (증거 목록·타임라인)' : '내 사건 기록 적기 (증거 목록·타임라인)',
                         style: const TextStyle(fontSize: 13)),
                   ),
                   const Text('›'),
@@ -802,7 +839,7 @@ class _CounselScreenState extends State<CounselScreen> {
                 style: TextStyle(fontFamily: Px.title, fontSize: 17, color: Px.ink)),
           ),
           const SizedBox(height: 10),
-          HelpAgencies(stage: _stage),
+          HelpAgencies(stage: _stage, generalOnly: a.typeHelp.isNotEmpty),
           const SizedBox(height: 10),
           Container(
             color: Px.paper,

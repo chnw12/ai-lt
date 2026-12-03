@@ -10,7 +10,7 @@ import '../ui/pixel.dart';
 
 /// 서류 초안 만들기 (목업 7번, Doc-Draft.dc.html)
 /// ① 서류 고르기 → ② 상담에서 가져온 내용 확인 + 못 들은 것만 질문 → ③ 초안 → 완료
-/// 처음엔 기기 안에서 양식 틀만 채운다. 5주차: 사용자가 원하면 "AI로 문장 다듬기"(서버 /draft)와 PDF 저장. 교차검토는 나중에.
+/// 처음엔 기기 안에서 양식 틀만 채운다. 5주차: 사용자가 원하면 "AI로 문장 다듬기"(서버 /draft)와 PDF 저장.
 class DocDraftScreen extends StatefulWidget {
   const DocDraftScreen(
       {super.key, required this.facts, this.notice = false, this.initial, this.api, this.share});
@@ -78,10 +78,10 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _text.text));
     if (!mounted) return;
-    setState(() {
-      _copied = true;
-      _step = _S.done;
-    });
+    // 복사해도 이 화면에 남는다 (12/3 폰 테스트: 복사하면 완료 화면으로 넘어가 PDF 를 못 받음)
+    setState(() => _copied = true);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('글을 복사했어요. 메모장이나 한글 문서에 붙여 넣으면 돼요. PDF도 이어서 받을 수 있어요.')));
   }
 
   /// 5주차: 지금 글(고친 글 포함)을 PDF 로. 노란 칸 [ ] 은 그대로 남는다.
@@ -462,8 +462,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               '· 상담에서 내가 적은 말과 "내 사건 기록"에 저장한 내용만 썼어요. 없는 사실은 넣지 않아요.\n'
               '· 처음 초안은 이 기기 안에서 양식 틀에 채웠어요. 서버나 AI로 보내지 않았어요.\n'
               '· "AI로 문장 다듬기"를 누르면 가린 재료만 보내고, 보낸 재료에 없던 숫자는 [확인 필요]로 바꿔요.\n'
-              '· 기한은 넣지 않았어요. 기한은 상담 답변의 법령 조회 값으로 확인해 주세요.\n'
-              '· 다른 AI가 한 번 더 살펴보는 교차검토는 나중에 붙일 예정이에요.',
+              '· 기한은 넣지 않았어요. 기한은 상담 답변의 법령 조회 값으로 확인해 주세요.',
               style: TextStyle(fontSize: 12, height: 1.6),
             ),
           ),

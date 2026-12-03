@@ -151,3 +151,69 @@ def test_exact_law_name_found_on_later_page():
     a = asyncio.run(src.search("검찰청법 제10조"))
     assert a[0].title == "검찰청법 제10조(항고 및 재항고)"
     assert pages == [1, 2]
+
+
+def test_find_mst_tolerates_name_variants_and_topic_search():
+    """법제처 이름 표기가 조금 달라도(피해방지 붙여 씀) 가장 비슷한 현행 법령을 쓰고, 주제로 조문을 찾는다."""
+    import asyncio
+    import httpx
+    from counsel.law_source import LawGoKrSource
+
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("lawSearch.do"):
+            return httpx.Response(200, json={"LawSearch": {"law": [
+                {"법령명한글": "전기통신금융사기 피해방지 및 피해금 환급에 관한 특별법 시행령", "법령일련번호": "1", "현행연혁코드": "현행"},
+                {"법령명한글": "전기통신금융사기 피해방지 및 피해금 환급에 관한 특별법", "법령일련번호": "2", "현행연혁코드": "현행"},
+            ]}})
+        return httpx.Response(200, json={"법령": {"조문": {"조문단위": [
+            {"조문번호": "3", "조문제목": "피해구제의 신청", "조문내용": "제3조(피해구제의 신청) 피해자는 신청할 수 있다."},
+            {"조문번호": "9", "조문제목": "다른 것", "조문내용": "제9조(다른 것) 관계 없음"},
+        ]}}})
+
+    src = LawGoKrSource(oc="x", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    law = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
+    assert asyncio.run(src._find_mst(law)) == "2"
+    got = asyncio.run(src.search_topic(law, ["피해구제", "환급"]))
+    assert [a.title.split("(")[0].split()[-1] for a in got] == ["제3조"]
+
+
+def test_title_uses_official_name_and_oc_is_masked(caplog):
+    """12/3 서버: 법 이름이 '피해금 환급'→'피해자산 환급'으로 바뀌어 있었다. 화면 제목은 법제처 정식 이름, 주소 속 OC 는 로그에서 가림."""
+    import logging
+    import httpx
+    from counsel.law_source import LawGoKrSource, mask_oc
+
+    official = "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
+
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("lawSearch.do"):
+            return httpx.Response(200, json={"LawSearch": {"law": [
+                {"법령명한글": official, "법령일련번호": "290245", "현행연혁코드": "현행"}]}})
+        return httpx.Response(200, json={"법령": {"조문": {"조문단위": [
+            {"조문번호": "3", "조문제목": "피해구제의 신청 등", "조문내용": "제3조(피해구제의 신청 등) 피해자는 신청할 수 있다."}]}}})
+
+    src = LawGoKrSource(oc="secretoc", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    # 옛 이름으로 물어도(별칭) 현행 이름으로 찾고, 제목은 정식 이름
+    got = asyncio.run(src.search("전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조"))
+    assert got and got[0].title == f"{official} 제3조(피해구제의 신청 등)"
+    assert got[0].id == f"law:{official}:제3조"
+    assert official in got[0].url
+    assert mask_oc("GET http://x/lawSearch.do?OC=secretoc&target=law") == "GET http://x/lawSearch.do?OC=***&target=law"
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        logging.getLogger("httpx").info('HTTP Request: GET http://x/DRF/lawSearch.do?OC=secretoc&target=law "HTTP/1.1 200 OK"')
+    assert "secretoc" not in caplog.text and "OC=***" in caplog.text
+
+
+def test_check_all_laws_collects_names_and_articles():
+    """점검 도구가 코드 속 법령·조문을 모으는지 (법제처는 부르지 않음)"""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("chk", Path(__file__).resolve().parents[1] / "deploy" / "check_all_laws.py")
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    laws, arts = chk.collect()
+    assert "공소청법" in laws and "형사소송법" in laws
+    assert ("공소청법", 57, None) in arts and ("형사소송법", 245, 7) in arts
+    assert any("피해자산" in n for n in laws)
+    assert not any("기한은" in n for n in laws)  # "항고 기한은 공소청법" 같은 앞말 제거

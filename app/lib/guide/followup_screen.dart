@@ -77,9 +77,13 @@ class _FollowupScreenState extends State<FollowupScreen> {
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Px.paper,
         appBar: AppBar(title: Text(_picked == null ? '받은 결과 고르기' : _picked!.label)),
-        body: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
-          if (_picked == null) ..._pick() else ..._result(),
-        ]),
+        // 아래 버튼이 폰 내비게이션 바에 가리지 않게 (12/3 폰 테스트)
+        body: SafeArea(
+          top: false,
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+            if (_picked == null) ..._pick() else ..._result(),
+          ]),
+        ),
       );
 
   List<Widget> _pick() => [
@@ -189,7 +193,7 @@ class _FollowupScreenState extends State<FollowupScreen> {
             onTap: () => pxPush(
                 context,
                 (_) => DocDraftScreen(
-                    facts: widget.facts!,
+                    facts: widget.facts!.withStage(_picked!.stage),
                     notice: _picked == Outcome.policeNoReferral,
                     initial: DocKind.values.byName(a.docs.first))),
             color: Px.blue,

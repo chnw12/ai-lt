@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../counsel/counsel_api.dart';
+import '../data/models.dart';
+import '../counsel/review_box.dart';
 
 /// 수사·재판 결과 (서버 followup.py 의 OUTCOMES 와 같은 이름)
 enum Outcome {
@@ -19,6 +21,13 @@ enum Outcome {
   final String code;
   final String label;
   final String plain; // 통지서 이름을 몰라도 고를 수 있게 쉬운 말
+
+  /// 이 결과를 받는 단계 (서버 followup.py OUTCOMES 의 stage 와 같음). 서류 초안의 "지금 단계"에 쓴다.
+  CaseStage get stage => switch (this) {
+        policeNoReferral || policeSuspended || policeReferred => CaseStage.police,
+        prosecutionNoIndict || indicted => CaseStage.prosecution,
+        verdict => CaseStage.trial,
+      };
 }
 
 class FollowupAnswer {
@@ -66,12 +75,13 @@ class FollowupAnswer {
 }
 
 class QaAnswer {
-  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer);
+  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review]);
   final String answer;
   final List<Citation> citations;
   final List<String> suggestions;
   final String scope; // general | my_case | off_topic
   final String disclaimer;
+  final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
 
   factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
         j['answer'] as String,
@@ -82,6 +92,7 @@ class QaAnswer {
         (j['suggestions'] as List).cast<String>(),
         j['scope'] as String,
         j['disclaimer'] as String,
+        ReviewInfo.fromJson(j['review']),
       );
 }
 

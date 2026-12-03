@@ -67,6 +67,23 @@ class AgentStep(BaseModel):
     status: Literal["done", "skipped", "failed"] = "done"
 
 
+class ReviewNote(BaseModel):
+    sentence: str  # 문제 문장 (답에 있던 그대로)
+    error_type: str
+    type_label: str
+    article_id: str | None = None
+    article_title: str | None = None
+    fix: str  # 고친 문장 제안
+    status: Literal["confirmed", "pending"] = "confirmed"  # pending = 근거가 확인 안 돼 검토 보류
+
+
+class ReviewResult(BaseModel):
+    status: Literal["passed", "flagged", "pending", "off"]
+    reviewer: str = ""  # 예: "groq qwen/qwen3.8-27b"
+    notes: list[ReviewNote] = Field(default_factory=list)
+    reason: str = ""  # pending 일 때 이유 (사람이 읽는 말)
+
+
 class CounselResponse(BaseModel):
     stage: Stage
     stage_label: str
@@ -83,4 +100,5 @@ class CounselResponse(BaseModel):
     type_tips: list[str] = Field(default_factory=list)  # 유형별 먼저 챙길 것 (규칙. tips_by_ai 면 AI 가 정리)
     type_help: list[dict] = Field(default_factory=list)  # 유형별 도움받을 곳 [{name, contact, what}]
     tips_by_ai: bool = False  # True 면 앱에 "AI가 정리한 안내" 표시
+    review: ReviewResult | None = None  # 교차검토 (다른 회사 AI). 꺼져 있으면 status="off"
     disclaimer: str = DISCLAIMER

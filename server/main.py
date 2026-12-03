@@ -12,7 +12,8 @@ from fastapi import FastAPI
 from counsel import counsel_router, draft_router, followup_router, qa_router
 from counsel.law_source import make_law_source
 from counsel.llm import make_llm
-from counsel.router import get_law_source, get_llm
+from counsel.review import make_reviewer
+from counsel.router import get_law_source, get_llm, get_reviewer
 
 try:  # .env 파일이 있으면 읽는다 (systemd EnvironmentFile 을 쓰면 없어도 됨)
     from dotenv import load_dotenv
@@ -31,6 +32,9 @@ async def lifespan(app: FastAPI):
     laws = make_law_source()
     app.dependency_overrides[get_llm] = lambda: llm
     app.dependency_overrides[get_law_source] = lambda: laws
+    reviewer = make_reviewer()  # 교차검토 (REVIEW_PROVIDER, 키 없으면 '검토 보류')
+    app.state.reviewer_name = reviewer.name + (" (키 없음)" if type(reviewer).__name__ == "_MissingKey" else "")
+    app.dependency_overrides[get_reviewer] = lambda: reviewer
     yield
 
 
@@ -43,6 +47,7 @@ async def health() -> dict:
         "ok": True,
         "ai": os.getenv("AI_PROVIDER", "gemini"),
         "law": os.getenv("LAW_SOURCE", "api"),
+        "review": getattr(app.state, "reviewer_name", ""),
     }
 
 

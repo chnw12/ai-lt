@@ -1,20 +1,23 @@
 """상담 한 번의 흐름. 순서는 코드가 정하고, AI 는 정해진 칸만 채운다.
 
 접수 정리(AI) → 증거·타임라인(규칙) → 법령 조회(MCP) → 대응안 작성(AI) → 인용 확인(규칙)
-(교차검토는 이번 일정에서 뺌. 2026-12-01 결정)
+→ 교차검토(다른 회사 AI, review.py. 실패해도 답은 나가고 '검토 보류'만 표시)
 """
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types
+from . import citation_check, fraud_types, review
 from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
 from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse
+
+log = logging.getLogger("counsel.pipeline")
 
 # 지금 단계별 서류 초안 추천 (목업 7번)
 DOC_HINT = {
@@ -100,7 +103,7 @@ def _authorities_block(auths: list[Authority]) -> str:
     return "\n\n".join(f"[id={a.id}] {a.title}\n{a.text[:1500]}" for a in auths)
 
 
-async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) -> CounselResponse:
+async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> CounselResponse:
     steps: list[AgentStep] = []
 
     # 0) 서버에서 한 번 더 가리기
@@ -162,8 +165,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         try:
             for a in await laws.search(q, limit=3):
                 auths.setdefault(a.id, a)
-        except Exception:  # 조회 실패를 AI 기억으로 대신하지 않는다
+        except Exception as e:  # 조회 실패를 AI 기억으로 대신하지 않는다
             lookup_failed = True
+            log.warning("상담 조회 오류: %s → %s", q, type(e).__name__)
     auth_list = list(auths.values())[:8]
     found_ids = {a.id.split(":", 2)[1] + " " + a.id.split(":", 2)[2] for a in auth_list}
     not_found = [q for q in queries if q not in found_ids and " ".join(q.split()) not in found_ids]
@@ -215,6 +219,17 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         ai_tips = [t for t in tip_chk.todo if not re.search(r"\d+\s*(?:일|개월|년)\s*(?:이내|안에|내)", t)]
         tips_by_ai = bool(ai_tips)
 
+    # 6) 교차검토 (다른 AI). 규칙 검사를 통과한 글만 본다. 실패해도 답은 나가고 '검토 보류'만 표시.
+    rv = await review.run_review(
+        reviewer,
+        message,
+        review.split_sentences(checked.reply, checked.todo),
+        review.pick_articles(auth_list, [c.id for c in checked.citations]),
+    )
+    if rv.status != "off":
+        did, st = review.step_text(rv)
+        steps.append(AgentStep(name="교차검토", did=did, status=st))
+
     doc_hint = "이의신청서" if req.event == "notice" and stage == "police" else DOC_HINT[stage]
     questions = [redact(q)[0] for q in draft.questions][:2]
 
@@ -234,4 +249,5 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource) 
         type_tips=ai_tips if tips_by_ai else (fraud_types.TYPE_TIPS.get(ftype, []) if early else []),
         type_help=fraud_types.help_for(ftype) if early else [],
         tips_by_ai=tips_by_ai,
+        review=rv,
     )

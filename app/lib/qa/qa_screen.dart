@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../counsel/counsel_api.dart';
+import '../counsel/review_box.dart';
 import '../counsel/redactor.dart';
 import '../guide/guide_api.dart';
 import '../ui/pixel.dart';
@@ -186,6 +187,8 @@ class _QaScreenState extends State<QaScreen> {
             Text('· ${c.title}: "${c.quote}"',
                 style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
         ],
+        if (a?.review != null)
+          Padding(padding: const EdgeInsets.only(top: 6), child: ReviewBox(a!.review!)),
         if (a != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),

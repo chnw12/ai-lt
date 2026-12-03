@@ -104,3 +104,7 @@ set -a && . /etc/ai-lt/env && set +a
    `McpLawSource` (도구 이름, 인자, 응답 읽기) 를 맞춰 드릴게요. 조문 **원문 글**이 응답에 있어야 인용 확인이 돼요.
 5. 맞춘 뒤 `/etc/ai-lt/env` 에서 `LAW_SOURCE=mcp` 로 바꾸고 `sudo systemctl restart ai-lt`.
    잘 안 되면 `LAW_SOURCE=api` 로 되돌리면 바로 원래대로 돌아가요.
+
+## 법제처 조회·교차검토가 이상할 때 (점검)
+- 법제처 조회 점검: `cd /opt/ai-lt/server && set -a && . /etc/ai-lt/env && set +a && .venv/bin/python deploy/check_law.py "법령 이름" 찾을말`
+- 서버 로그에서 보기: `sudo journalctl -u ai-lt --since "10 min ago" | grep -E "교차검토|법령|조문|조회"` (상태코드·한도·법령 이름만 남고 키·사용자 글은 안 남아요)

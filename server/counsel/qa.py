@@ -1,23 +1,25 @@
 """일반 법률 질문 채팅 (5주차). POST /ask
 
 "배상명령이 뭐예요?" 같은 일반 절차 질문에 답한다. 내 사건 상담은 /counsel 이 맡는다.
-흐름: 질문 정리(AI) → 법령 조회 → 답변(AI) → 인용 확인(규칙, 상담과 같은 코드)
+흐름: 질문 정리(AI) → 법령 조회 → 답변(AI) → 인용 확인(규칙, 상담과 같은 코드) → 교차검토(다른 AI)
 이 파일을 빼려면: __init__.py 와 main.py 에서 qa_router 를 지우면 된다.
 """
 from __future__ import annotations
+
+import logging
 
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check
-from .law_source import Authority, LawSource
+from . import citation_check, review
+from .law_source import TELECOM_LAW, Authority, LawSource
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import RENAMED, CiteOut, _authorities_block
 from .redact import redact
-from .router import get_law_source, get_llm
-from .schemas import DISCLAIMER, Citation
+from .router import get_law_source, get_llm, get_reviewer
+from .schemas import DISCLAIMER, Citation, ReviewResult
 
 
 class QaTurn(BaseModel):
@@ -36,6 +38,7 @@ class AskResponse(BaseModel):
     suggestions: list[str]  # 이어서 물어볼 만한 질문 (버튼)
     scope: Literal["general", "my_case", "off_topic"]
     removed_claims: int
+    review: ReviewResult | None = None
     disclaimer: str = DISCLAIMER
 
 
@@ -52,7 +55,43 @@ class AnswerOut(BaseModel):
 
 PLAN_SYSTEM = """너는 사기 피해자용 법률 절차 안내 앱의 '질문 정리' 담당이다.
 질문을 보고 scope 를 고르고, 답에 필요한 조문을 "법령명 제N조" 형태로만 0~3개 적는다(예: "형사소송법 제223조").
+법령명은 줄임말 말고 정식 이름 전체로 쓴다(예: "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법 제3조").
 확실하지 않으면 비워라. 실제 조문인지는 서버가 법제처에서 확인한다."""
+
+# 질문에 이 말이 있으면 AI 가 조문을 못 골라도 기본으로 조회한다 (번호는 출발점, 글은 법제처 원문만 씀)
+_TELECOM = TELECOM_LAW
+TOPIC_QUERIES: list[tuple[tuple[str, ...], list[str]]] = [
+    (("환급", "지급정지", "보이스피싱", "피해구제", "사기이용계좌"),
+     [f"{_TELECOM} 제3조", f"{_TELECOM} 제4조", f"{_TELECOM} 제5조", f"{_TELECOM} 제9조", f"{_TELECOM} 제10조"]),
+    (("배상명령",), ["소송촉진 등에 관한 특례법 제25조", "소송촉진 등에 관한 특례법 제26조"]),
+    (("불송치", "이의신청"), ["형사소송법 제245조의6", "형사소송법 제245조의7"]),
+    (("불기소", "항고"), ["공소청법 제57조", "형사소송법 제258조"]),
+    (("재정신청",), ["형사소송법 제260조"]),
+    (("고소", "경찰", "신고"), ["형사소송법 제223조", "형사소송법 제237조"]),
+    (("진술", "재판에서 말", "의견"), ["형사소송법 제294조의2"]),
+]
+
+
+# 번호로 못 찾을 때(번호가 바뀌었거나 AI 가 틀렸을 때) 그 법에서 제목·내용에 이 말이 든 조문을 찾는다
+TOPIC_SEARCH: list[tuple[tuple[str, ...], str, list[str]]] = [
+    (("환급", "지급정지", "보이스피싱", "피해구제", "사기이용계좌"), _TELECOM, ["피해구제", "환급", "지급정지", "사기이용계좌"]),
+    (("경찰", "신고", "고소"), "형사소송법", ["고소"]),
+    (("배상명령",), "소송촉진 등에 관한 특례법", ["배상명령"]),
+]
+
+
+def topic_searches(question: str) -> list[tuple[str, list[str]]]:
+    q = question.replace(" ", "")
+    return [(law, kws) for words, law, kws in TOPIC_SEARCH if any(w in q for w in words)]
+
+
+def topic_queries(question: str) -> list[str]:
+    q = question.replace(" ", "")
+    out: list[str] = []
+    for words, queries in TOPIC_QUERIES:
+        if any(w.replace(" ", "") in q for w in words):
+            out += [x for x in queries if x not in out]
+    return out
 
 ANSWER_SYSTEM = """너는 사기 피해자용 앱의 '법률 절차 질문 답변' 담당이다. 쉬운 한국어, 존댓말.
 쓰기 규칙(쉬운 안내글 원칙):
@@ -69,9 +108,10 @@ OFF_TOPIC = "저는 사기 피해 절차만 안내할 수 있어요. 고소, 수
 MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상담 시작하기'로 이야기해 주세요."
 
 router = APIRouter(tags=["qa"])
+log = logging.getLogger("counsel.qa")
 
 
-async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskResponse:
+async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-4:]]
     plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
@@ -81,16 +121,34 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskRe
                            scope="off_topic", removed_claims=0)
 
     auths: dict[str, Authority] = {}
-    for query in plan.search_queries[:3]:
+    queries: list[str] = []
+    for query in plan.search_queries[:3] + topic_queries(q):
+        if query not in queries:
+            queries.append(query)
+    for query in queries[:7]:
         query = RENAMED.get(redact(query)[0].strip(), query)
         if not query or "■" in query:
             continue
         try:
-            for a in await laws.search(query, limit=2):
+            found = await laws.search(query, limit=2)
+            if not found:
+                log.warning("질문 채팅 조문 없음: %s", query)
+            for a in found:
                 auths.setdefault(a.id, a)
-        except Exception:
-            pass
-    auth_list = list(auths.values())[:5]
+        except Exception as e:  # 조회 실패는 답을 막지 않지만 로그에는 남긴다(법령 이름·오류 종류만)
+            log.warning("질문 채팅 조회 오류: %s → %s", query, type(e).__name__)
+    # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
+    if not auths and hasattr(laws, "search_topic"):
+        for law, kws in topic_searches(q):
+            try:
+                found = await laws.search_topic(law, kws, limit=3)
+                if not found:
+                    log.warning("질문 채팅 주제 조문 없음: %s %s", law, kws)
+                for a in found:
+                    auths.setdefault(a.id, a)
+            except Exception as e:
+                log.warning("질문 채팅 주제 조회 오류: %s → %s", law, type(e).__name__)
+    auth_list = list(auths.values())[:6]
 
     out = await llm.ask(
         ANSWER_SYSTEM,
@@ -99,6 +157,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskRe
         max_tokens=2000,
     )
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
+    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
+                                 review.pick_articles(auth_list, [c.id for c in checked.citations]))
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,
@@ -106,14 +166,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource) -> AskRe
         suggestions=[redact(s)[0] for s in out.suggestions][:3],
         scope=scope,  # type: ignore[arg-type]
         removed_claims=checked.removed,
+        review=rv,
     )
 
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(req: AskRequest, llm: StructuredLLM = Depends(get_llm),
-              laws: LawSource = Depends(get_law_source)) -> AskResponse:
+              laws: LawSource = Depends(get_law_source),
+              reviewer=Depends(get_reviewer)) -> AskResponse:
     try:
-        return await run_ask(req, llm, laws)
+        return await run_ask(req, llm, laws, reviewer)
     except LLMBusy:
         raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 물어봐 주세요.")
     except LLMRefused:
