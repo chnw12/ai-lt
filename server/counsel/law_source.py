@@ -9,6 +9,8 @@ AI 는 여기서 받은 조문 원문 안의 문장만 인용할 수 있다 (cit
 """
 from __future__ import annotations
 
+import difflib
+import logging
 import os
 import re
 import shlex
@@ -16,6 +18,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+
+
+log = logging.getLogger("counsel.law")  # 법령 이름·조문 번호·오류 종류만 남긴다(사용자 글은 여기 오지 않음)
 
 
 @dataclass(frozen=True)
@@ -113,28 +118,49 @@ class LawGoKrSource:
         self._mst_cache: dict[str, str | None] = {}
         self._law_cache: dict[str, list[dict]] = {}
 
-    async def _find_mst(self, law_name: str) -> str | None:
-        """법령 이름이 정확히 같은 현행 법령의 일련번호.
-        "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다."""
-        if law_name in self._mst_cache:
-            return self._mst_cache[law_name]
-        want = law_name.replace(" ", "")
-        mst = None
+    async def _search_laws(self, query: str) -> list[dict]:
+        out: list[dict] = []
         for page in range(1, 4):
             r = await self._client.get(
                 f"{self.BASE}/lawSearch.do",
-                params={"OC": self._oc, "target": "law", "type": "JSON", "query": law_name,
+                params={"OC": self._oc, "target": "law", "type": "JSON", "query": query,
                         "display": 100, "page": page},
             )
             r.raise_for_status()
             laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+            out += laws
+            if len(laws) < 100:
+                break
+        return out
+
+    async def _find_mst(self, law_name: str) -> str | None:
+        """법령 이름이 같은 현행 법령의 일련번호.
+        "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다.
+        정확히 같은 이름이 없으면(띄어쓰기·'피해 방지' 같은 표기 차이) 가장 비슷한 이름을 쓴다(시행령·시행규칙 제외)."""
+        if law_name in self._mst_cache:
+            return self._mst_cache[law_name]
+        want = law_name.replace(" ", "")
+        mst = None
+        words = law_name.split()
+        queries = [law_name] + ([" ".join(words[:2])] if len(words) > 2 else [])
+        for q in queries:
+            laws = await self._search_laws(q)
             exact = [it for it in laws if (it.get("법령명한글") or "").replace(" ", "") == want]
+            if not exact:
+                near = [(difflib.SequenceMatcher(None, (it.get("법령명한글") or "").replace(" ", ""), want).ratio(), it)
+                        for it in laws
+                        if not (it.get("법령명한글") or "").endswith(("시행령", "시행규칙"))]
+                near = [x for x in near if x[0] >= 0.85]
+                if near:
+                    best = max(near, key=lambda x: x[0])[1]
+                    log.warning("법령 이름이 달라 가장 비슷한 것을 씀: 찾는 이름=%s → %s", law_name, best.get("법령명한글"))
+                    exact = [best]
             current = [it for it in exact if it.get("현행연혁코드", "현행") == "현행"] or exact
             if current:
                 mst = str(current[0].get("법령일련번호") or "") or None
                 break
-            if len(laws) < 100:
-                break
+        if not mst:
+            log.warning("법제처에서 법령을 못 찾음: %s", law_name)
         self._mst_cache[law_name] = mst
         return mst
 

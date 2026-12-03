@@ -127,8 +127,11 @@ def test_make_reviewer_env(monkeypatch):
     assert isinstance(make_reviewer(), review.NoReviewer)
 
 
+_REAL_CLIENT = httpx.AsyncClient
+
+
 def _mock(monkeypatch, handler):
-    real = httpx.AsyncClient
+    real = _REAL_CLIENT  # 한 테스트에서 두 번 바꿔도 처음 것이 덮어쓰지 않게 진짜 클래스를 따로 잡아 둔다
 
     def factory(*a, **kw):
         kw["transport"] = httpx.MockTransport(handler)
@@ -213,3 +216,61 @@ def test_http_reviewer_ladder_falls_back_on_400_and_remembers(monkeypatch):
     seen.clear()
     asyncio.run(rv.review("q", ["문장"], [A1]))
     assert seen == ["json_object"]  # 통한 단계를 기억
+
+
+def test_request_stays_small_for_groq_free_tpm(monkeypatch):
+    """Groq 무료는 분당 8천 토큰. 긴 답·긴 조문 8개를 줘도 보내는 글이 3500자 안쪽이고 최대 출력도 작다."""
+    from counsel.law_source import Authority
+
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"checks":[]}'}}]})
+
+    _mock(monkeypatch, handler)
+    long_auths = [Authority(id=f"law:{'긴법령이름' * 8}:제{i}조", title=f"긴법령이름 제{i}조(제목)", text="조문 내용입니다. " * 200)
+                  for i in range(8)]
+    sentences = ["이것은 아주 긴 문장입니다. " * 30] * 20
+    rv = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1")
+    asyncio.run(rv.review("질문" * 400, review.split_sentences(" ".join(sentences))[:20], review.pick_articles(long_auths, [])))
+    b = sent[0]
+    total = sum(len(m["content"]) for m in b["messages"])
+    assert total < 3500, total
+    assert b["max_tokens"] <= 700
+
+
+def test_429_cooldown_and_short_ids(monkeypatch):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(429, headers={"retry-after": "12"},
+                              json={"error": {"message": "Rate limit reached ... tokens per minute (TPM): Limit 8000"}})
+
+    _mock(monkeypatch, handler)
+    rv = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1")
+    with pytest.raises(ReviewUnavailable, match="12초|13초"):
+        asyncio.run(rv.review("q", ["s"], [A1]))
+    with pytest.raises(ReviewUnavailable, match="꽉 찼"):  # 쿨다운 중에는 부르지 않는다
+        asyncio.run(rv.review("q", ["s"], [A1]))
+    assert len(calls) == 1
+
+    # 짧은 id(A1) 로 온 근거는 진짜 조문 id 로 되돌린다
+    def ok(req):
+        body = json.loads(req.content)
+        assert "[id=A1]" in body["messages"][1]["content"] and A1.id not in body["messages"][1]["content"]
+        c = '{"checks":[{"n":1,"basis":"A1","verdict":"issue","error_type":"missing_condition","fix":"고침"}]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": c}}]})
+
+    _mock(monkeypatch, ok)
+    rv2 = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1")
+    res = asyncio.run(review.run_review(rv2, "q", ["문장 하나"], [A1]))
+    assert res.notes[0].article_id == A1.id and res.notes[0].status == "confirmed"
+
+
+def test_daily_limit_message(monkeypatch):
+    _mock(monkeypatch, lambda req: httpx.Response(429, json={"error": {"message": "tokens per day (TPD): Limit 200000"}}))
+    rv = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1")
+    with pytest.raises(ReviewUnavailable, match="하루"):
+        asyncio.run(rv.review("q", ["s"], [A1]))

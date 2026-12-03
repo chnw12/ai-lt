@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from pydantic import BaseModel, Field
@@ -15,6 +16,8 @@ from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
 from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse
+
+log = logging.getLogger("counsel.pipeline")
 
 # 지금 단계별 서류 초안 추천 (목업 7번)
 DOC_HINT = {
@@ -162,8 +165,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         try:
             for a in await laws.search(q, limit=3):
                 auths.setdefault(a.id, a)
-        except Exception:  # 조회 실패를 AI 기억으로 대신하지 않는다
+        except Exception as e:  # 조회 실패를 AI 기억으로 대신하지 않는다
             lookup_failed = True
+            log.warning("상담 조회 오류: %s → %s", q, type(e).__name__)
     auth_list = list(auths.values())[:8]
     found_ids = {a.id.split(":", 2)[1] + " " + a.id.split(":", 2)[2] for a in auth_list}
     not_found = [q for q in queries if q not in found_ids and " ".join(q.split()) not in found_ids]

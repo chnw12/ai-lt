@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -106,6 +108,7 @@ OFF_TOPIC = "저는 사기 피해 절차만 안내할 수 있어요. 고소, 수
 MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상담 시작하기'로 이야기해 주세요."
 
 router = APIRouter(tags=["qa"])
+log = logging.getLogger("counsel.qa")
 
 
 async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
@@ -127,18 +130,24 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         if not query or "■" in query:
             continue
         try:
-            for a in await laws.search(query, limit=2):
+            found = await laws.search(query, limit=2)
+            if not found:
+                log.warning("질문 채팅 조문 없음: %s", query)
+            for a in found:
                 auths.setdefault(a.id, a)
-        except Exception:
-            pass
+        except Exception as e:  # 조회 실패는 답을 막지 않지만 로그에는 남긴다(법령 이름·오류 종류만)
+            log.warning("질문 채팅 조회 오류: %s → %s", query, type(e).__name__)
     # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
     if not auths and hasattr(laws, "search_topic"):
         for law, kws in topic_searches(q):
             try:
-                for a in await laws.search_topic(law, kws, limit=3):
+                found = await laws.search_topic(law, kws, limit=3)
+                if not found:
+                    log.warning("질문 채팅 주제 조문 없음: %s %s", law, kws)
+                for a in found:
                     auths.setdefault(a.id, a)
-            except Exception:
-                pass
+            except Exception as e:
+                log.warning("질문 채팅 주제 조회 오류: %s → %s", law, type(e).__name__)
     auth_list = list(auths.values())[:6]
 
     out = await llm.ask(

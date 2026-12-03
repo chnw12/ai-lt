@@ -151,3 +151,27 @@ def test_exact_law_name_found_on_later_page():
     a = asyncio.run(src.search("검찰청법 제10조"))
     assert a[0].title == "검찰청법 제10조(항고 및 재항고)"
     assert pages == [1, 2]
+
+
+def test_find_mst_tolerates_name_variants_and_topic_search():
+    """법제처 이름 표기가 조금 달라도(피해방지 붙여 씀) 가장 비슷한 현행 법령을 쓰고, 주제로 조문을 찾는다."""
+    import asyncio
+    import httpx
+    from counsel.law_source import LawGoKrSource
+
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("lawSearch.do"):
+            return httpx.Response(200, json={"LawSearch": {"law": [
+                {"법령명한글": "전기통신금융사기 피해방지 및 피해금 환급에 관한 특별법 시행령", "법령일련번호": "1", "현행연혁코드": "현행"},
+                {"법령명한글": "전기통신금융사기 피해방지 및 피해금 환급에 관한 특별법", "법령일련번호": "2", "현행연혁코드": "현행"},
+            ]}})
+        return httpx.Response(200, json={"법령": {"조문": {"조문단위": [
+            {"조문번호": "3", "조문제목": "피해구제의 신청", "조문내용": "제3조(피해구제의 신청) 피해자는 신청할 수 있다."},
+            {"조문번호": "9", "조문제목": "다른 것", "조문내용": "제9조(다른 것) 관계 없음"},
+        ]}}})
+
+    src = LawGoKrSource(oc="x", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    law = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"
+    assert asyncio.run(src._find_mst(law)) == "2"
+    got = asyncio.run(src.search_topic(law, ["피해구제", "환급"]))
+    assert [a.title.split("(")[0].split()[-1] for a in got] == ["제3조"]

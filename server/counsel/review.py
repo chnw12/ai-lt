@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Literal, Protocol
 
 import httpx
@@ -45,9 +46,12 @@ TYPE_LABEL: dict[str, str] = {
 # 조문 없이도 지적할 수 있는 종류 (과장 표현은 조문 없이도 문제)
 _NO_ARTICLE_OK = {"overclaim", "no_basis", "other"}
 
-MAX_ARTICLES = 5
-ARTICLE_CHARS = 450
-MAX_SENTENCES = 12
+# Groq 무료는 분당 8천 토큰(보낸 글 + 답 최대 길이를 합쳐 셈). 한 번에 3천 안쪽으로 작게 보내야 분당 두세 번은 돈다.
+# (12/3 폰 재테스트: 5조문·12문장·1500토큰으로 보내 연달아 누르면 매번 "사용량이 꽉 참")
+MAX_ARTICLES = 4
+ARTICLE_CHARS = 320
+MAX_SENTENCES = 8
+MAX_OUT_TOKENS = 700
 
 
 # 검토 AI 에게 받는 모양 (엄격 JSON 스키마)
@@ -83,18 +87,18 @@ class _CheckOut(BaseModel):
         ])
 
 
-REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변을 깐깐하게 보는 교차검토자다. 다른 AI 가 쓴 답변의 번호 붙은 문장을 하나씩 '조문' 원문과 대조한다.
+REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변을 깐깐하게 보는 교차검토자다. 번호 붙은 답변 문장을 '조문' 원문과 대조한다.
 checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마다:
-1. basis: 이 문장 내용을 직접 뒷받침하는 조문의 [id=...] 값. 없으면 "".
-2. 판정. 아래 중 하나라도 해당하면 verdict="issue", 아니면 "ok"(error_type="none", fix="").
-   - 기간·숫자·기관 이름·권리("~할 수 있어요")·절차를 말하는데 basis 조문 원문에서 그 내용이 확인되지 않음 → no_basis
-   - basis 조문은 있지만 대상·절차·주체가 달라 문장의 결론을 뒷받침하지 않음 → wrong_article
-   - 조문에 있는 요건·기한·예외(누가, 언제까지, 어떤 경우에만)를 빠뜨려 오해하게 만듦 → missing_condition
-   - 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름 등) → outdated
-   - 처벌·피해금 회수·결과를 단정하거나 과장함("돌려받을 수 있어요", "처벌받게 돼요") → overclaim
-   - 그 밖에 사실과 다름 → other
-   확신이 없으면 issue 로 표시한다. 단, "규정을 찾지 못했어요", "기관에 문의해 보세요", 공감·인사 문장, 증거 모으기 같은 일반 행동 안내는 ok.
-3. fix: issue 일 때 그 문장을 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
+- basis: 그 문장을 직접 뒷받침하는 조문의 [id=...] 값(예: A1). 없으면 "".
+- verdict: 아래에 하나라도 해당하면 "issue", 아니면 "ok"(error_type="none", fix="").
+  no_basis: 기간·숫자·기관·권리·절차를 말하는데 basis 조문에서 확인 안 됨
+  wrong_article: 조문은 있으나 대상·절차·주체가 달라 결론을 뒷받침 못 함
+  missing_condition: 조문의 요건·기한·예외를 빠뜨려 오해하게 함
+  outdated: 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름)
+  overclaim: 처벌·피해금 회수 같은 결과를 단정·과장
+  other: 그 밖에 사실과 다름
+  확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내는 ok.
+- fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
 
 
 class Reviewer(Protocol):
@@ -167,6 +171,30 @@ _JSON_SHAPE = (
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
 
+def _err_msg(r: httpx.Response) -> str:
+    try:
+        return str(r.json().get("error", {}).get("message", ""))[:300]
+    except Exception:
+        return (r.text or "")[:200]
+
+
+def _retry_after(r: httpx.Response) -> float:
+    try:
+        return min(max(float(r.headers.get("retry-after", "")), 1.0), 60.0)
+    except ValueError:
+        return 20.0
+
+
+def _log_http(r: httpx.Response, label: str, body: dict) -> None:
+    """서버 로그에 상태코드와 오류 글(한도 숫자 등)만 남긴다. 키·사용자 글·답변은 안 남긴다."""
+    size = sum(len(m.get("content", "")) for m in body.get("messages", []))
+    h = r.headers
+    log.warning("교차검토 HTTP %s [%s] 보낸글자 %s, 최대출력 %s, 남은토큰 %s/%s, retry-after %s: %s",
+                r.status_code, label, size, body.get("max_tokens"),
+                h.get("x-ratelimit-remaining-tokens", "?"), h.get("x-ratelimit-limit-tokens", "?"),
+                h.get("retry-after", "?"), _err_msg(r).replace("\n", " "))
+
+
 class OpenAICompatReviewer:
     """OpenAI 호환 /chat/completions (Groq, OpenAI 등). SDK 없이 httpx 로 부른다."""
 
@@ -177,13 +205,18 @@ class OpenAICompatReviewer:
         self._extra = extra or {}
         self._timeout = timeout
         self._works_from: int | None = None
+        self._cool_until = 0.0  # 429 를 받으면 이 시각까지는 부르지 않는다(한도를 더 깎아 먹지 않게)
 
     async def review(self, question: str, sentences: list[str], auths: list[Authority]) -> _ReviewOut:
+        wait = self._cool_until - time.monotonic()
+        if wait > 0:
+            raise ReviewUnavailable(f"검토 AI 무료 사용량이 잠시 꽉 찼어요 ({int(wait) + 1}초쯤 뒤에 다시 돼요)")
         user = _review_input(question, sentences, auths)
+        alias = _alias(auths)
         base = {
             "model": self._model,
             "messages": [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
-            "max_tokens": 1500,
+            "max_tokens": MAX_OUT_TOKENS,
         }
         strict = {"type": "json_schema", "json_schema": {"name": "review_checks", "strict": True, "schema": _schema()}}
         loose = {"type": "json_schema", "json_schema": {"name": "review_checks", "strict": False, "schema": _schema()}}
@@ -209,13 +242,19 @@ class OpenAICompatReviewer:
                         if r.status_code == 200:
                             self._works_from = i
                         break
-                    # 서버 로그에만 남긴다 (키·요청 본문은 안 남김, 오류 글만 앞 300자)
-                    log.warning("교차검토 400 [%s]: %s", label, (r.text or "")[:300].replace("\n", " "))
+                    _log_http(r, label, body)
         except httpx.HTTPError:
             raise ReviewUnavailable("검토 AI 에 연결하지 못했어요") from None
         assert r is not None
+        if r.status_code != 200:
+            _log_http(r, "최종", base)
         if r.status_code == 429:
-            raise ReviewUnavailable("검토 AI 무료 사용량이 잠시 꽉 찼어요")
+            msg = _err_msg(r)
+            secs = _retry_after(r)
+            self._cool_until = time.monotonic() + secs
+            if "per day" in msg or "TPD" in msg or "RPD" in msg:
+                raise ReviewUnavailable("검토 AI 하루 무료 사용량을 다 썼어요. 내일 다시 돼요")
+            raise ReviewUnavailable(f"검토 AI 무료 사용량이 잠시 꽉 찼어요 ({int(secs) + 1}초쯤 뒤에 다시 돼요)")
         if r.status_code in (401, 403):
             raise ReviewUnavailable("검토 AI 키를 확인해 주세요")
         if r.status_code != 200:
@@ -225,7 +264,10 @@ class OpenAICompatReviewer:
             content = _THINK.sub("", content).strip()
             if content.startswith("```"):
                 content = content.strip("`").removeprefix("json").strip()
-            return _CheckOut.model_validate_json(content).to_review()
+            out = _CheckOut.model_validate_json(content).to_review()
+            for it in out.issues:  # A1 → 진짜 조문 id
+                it.article_id = alias.get(it.article_id.strip(), it.article_id)
+            return out
         except Exception:
             log.warning("교차검토 응답 모양 불일치: %s", (r.text or "")[:200].replace("\n", " "))
             raise ReviewUnavailable("검토 AI 응답 모양이 맞지 않았어요") from None
@@ -281,10 +323,16 @@ def pick_articles(auths: list[Authority], cited_ids: list[str]) -> list[Authorit
     return (first + rest)[:MAX_ARTICLES]
 
 
+def _alias(auths: list[Authority]) -> dict[str, str]:
+    """긴 조문 id(law:전기통신금융사기 피해 방지 …:제3조)를 A1, A2 로 줄여 보낸다(보내는 글·받는 글이 짧아짐)."""
+    return {f"A{i}": a.id for i, a in enumerate(auths, 1)}
+
+
 def _review_input(question: str, sentences: list[str], auths: list[Authority]) -> str:
-    arts = "\n".join(f"[id={a.id}] {a.title}: {' '.join(a.text.split())[:ARTICLE_CHARS]}" for a in auths) or "(조문 없음)"
-    lines = "\n".join(f"{i}. {redact(s)[0]}" for i, s in enumerate(sentences, 1))
-    return f"사용자 질문: {redact(question)[0][:300]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"
+    arts = "\n".join(f"[id=A{i}] {a.title}: {' '.join(a.text.split())[:ARTICLE_CHARS]}"
+                     for i, a in enumerate(auths, 1)) or "(조문 없음)"
+    lines = "\n".join(f"{i}. {redact(s)[0][:220]}" for i, s in enumerate(sentences, 1))
+    return f"사용자 질문: {redact(question)[0][:200]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"
 
 
 def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
