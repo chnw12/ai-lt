@@ -19,6 +19,7 @@ class CounselRequest {
     this.timeline = const [],
     this.evidence = const [],
     this.history = const [],
+    this.fraudType,
   });
 
   final CaseStage stage;
@@ -28,6 +29,7 @@ class CounselRequest {
   final List<TimelineEvent> timeline; // 내용은 이미 가린 글
   final List<EvidenceItem> evidence;
   final List<(String role, String text)> history; // 이미 가린 글
+  final String? fraudType; // 사용자가 고른 사기 유형 키 (없으면 서버 AI가 고름)
 
   Map<String, Object?> toJson() => {
         'stage': stage.name,
@@ -48,6 +50,7 @@ class CounselRequest {
         'history': [
           for (final h in history) {'role': h.$1, 'text': h.$2}
         ],
+        if (fraudType != null && fraudType!.isNotEmpty) 'fraud_type': fraudType,
       };
 }
 
@@ -84,6 +87,8 @@ class CounselAnswer {
     required this.disclaimer,
     this.fraudLabel,
     this.typeTips = const [],
+    this.typeHelp = const [],
+    this.tipsByAi = false,
   });
 
   final String stageLabel;
@@ -96,7 +101,9 @@ class CounselAnswer {
   final List<AgentStep> howMade;
   final String disclaimer;
   final String? fraudLabel; // 사기 유형 (5주차). 서버가 "기타"로 판단하면 null
-  final List<String> typeTips; // 유형별 먼저 챙길 것 (규칙으로 만든 글)
+  final List<String> typeTips; // 유형별 먼저 챙길 것 (규칙으로 만든 글, tipsByAi 면 AI가 정리)
+  final List<(String name, String contact, String what)> typeHelp; // 유형별 도움받을 곳
+  final bool tipsByAi; // true 면 "AI가 정리한 안내" 표시
 
   factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
         stageLabel: j['stage_label'] as String,
@@ -119,10 +126,15 @@ class CounselAnswer {
                 s['name'] as String, s['did'] as String, s['status'] as String)
         ],
         disclaimer: j['disclaimer'] as String,
-        fraudLabel: (j['fraud_type'] == null || j['fraud_type'] == 'other')
+        fraudLabel: (j['fraud_label'] == null || j['fraud_label'] == '기타 사기')
             ? null
             : j['fraud_label'] as String?,
         typeTips: ((j['type_tips'] as List?) ?? const []).cast<String>(),
+        typeHelp: [
+          for (final h in (j['type_help'] as List?) ?? const [])
+            (h['name'] as String, h['contact'] as String, h['what'] as String)
+        ],
+        tipsByAi: (j['tips_by_ai'] as bool?) ?? false,
       );
 }
 
