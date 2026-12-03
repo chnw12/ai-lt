@@ -25,7 +25,11 @@ List<PdfSection> summarySections(CounselAnswer a, DocFacts f) {
     if (a.deadlines.isNotEmpty)
       PdfSection('기한 (법제처 조문에서 확인된 것만)', [for (final x in a.deadlines) '${x.name}: ${x.value}'],
           boxed: true),
-    if (a.typeTips.isNotEmpty) PdfSection('먼저 챙길 것', [for (final t in a.typeTips) '· $t']),
+    if (a.typeTips.isNotEmpty)
+      PdfSection(a.tipsByAi ? '먼저 챙길 것 (AI가 정리한 안내, 참고용)' : '먼저 챙길 것',
+          [for (final t in a.typeTips) '· $t']),
+    if (a.typeHelp.isNotEmpty)
+      PdfSection('이 유형에서 도움받을 곳', [for (final h in a.typeHelp) '· ${h.$1} ${h.$2} - ${h.$3}']),
     if (a.citations.isNotEmpty)
       PdfSection('근거 조문', [for (final c in a.citations) '· ${c.title}: "${c.quote}"']),
     if (f.amount != null || past.isNotEmpty || f.evidence.isNotEmpty)

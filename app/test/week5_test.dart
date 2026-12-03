@@ -3,6 +3,7 @@
 import 'dart:convert';
 
 import 'package:ai_lt/counsel/counsel_api.dart';
+import 'package:ai_lt/counsel/counsel_screen.dart';
 import 'package:ai_lt/data/models.dart';
 import 'package:ai_lt/docs/doc_templates.dart';
 import 'package:ai_lt/guide/followup_screen.dart';
@@ -261,5 +262,42 @@ void main() {
     expect(find.textContaining('연락이 끊긴 피해자입니다'), findsOneWidget);
     expect(find.textContaining('사건번호'), findsOneWidget); // 머리 줄은 기기 양식 그대로
     expect(find.textContaining('[확인 필요]로 바꿨어요'), findsOneWidget);
+  });
+
+  testWidgets('사기 유형 직접 고르기 → 요청에 담기고, 기타면 "AI가 정리한 안내"와 도움받을 곳이 보인다', (t) async {
+    _tall(t);
+    Map<String, dynamic>? sent;
+    final api = CounselApi(
+      baseUrl: 'https://test.example',
+      client: MockClient((req) async {
+        sent = jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
+        return _json({
+          'stage_label': '고소 전', 'reply': '정리했어요.', 'todo': ['a'], 'deadlines': [], 'citations': [],
+          'questions': [], 'doc_hint': null, 'how_made': [], 'disclaimer': 'd',
+          'fraud_type': 'other', 'fraud_label': '명의도용 대출',
+          'type_tips': ['대출 받은 금융회사에 명의도용 신고하기'], 'tips_by_ai': true,
+          'type_help': [
+            {'name': '대한법률구조공단', 'contact': '132', 'what': '무료 법률 상담'}
+          ],
+        });
+      }),
+    );
+    await t.pumpWidget(_app(CounselScreen(api: api, startTextOnly: true)));
+    await t.tap(find.text('방금 피해를 알았어요'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('사기 유형 고르기 (선택)'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('전세사기'));
+    await t.pumpAndSettle();
+    expect(find.text('유형: 전세사기 (바꾸기)'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '보증금을 못 받았어요 (가상)');
+    await t.tap(find.text('말하기'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('맞아요, 확인 맡기기'));
+    await t.pumpAndSettle();
+    expect(sent!['fraud_type'], 'jeonse');
+    expect(find.text('사기 유형: 명의도용 대출'), findsOneWidget);
+    expect(find.textContaining('AI가 정리한 안내'), findsOneWidget);
+    expect(find.text('이 유형에서 도움받을 곳'), findsOneWidget);
   });
 }

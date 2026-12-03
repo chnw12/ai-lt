@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../guide/followup_screen.dart';
+import '../guide/fraud_type_picker.dart';
 import '../guide/help_agencies.dart';
 import '../screens/case_input_screen.dart';
 import '../screens/case_record_screen.dart';
@@ -70,6 +72,7 @@ class _CounselScreenState extends State<CounselScreen> {
   int _nod = 0; // 내가 말할 때마다 +1 → 상담사가 끄덕임
   final List<String> _typed = []; // 내가 직접 적은 말 (서류 초안 재료, 기기 안에만)
   bool _answeredNotice = false; // 마지막 답변이 통지서 기준이었는지
+  String? _fraudType; // 사용자가 고른 사기 유형 (null/'' 이면 서버 AI가 고름)
   final _answerKey = GlobalKey(); // 답변이 오면 답변 맨 위가 보이게 스크롤
 
   @override
@@ -157,6 +160,7 @@ class _CounselScreenState extends State<CounselScreen> {
       timeline: timeline,
       evidence: evidence,
       history: history,
+      fraudType: _fraudType,
     );
   }
 
@@ -210,7 +214,14 @@ class _CounselScreenState extends State<CounselScreen> {
         _answer = null;
         _notice = false;
         _error = null;
+        _fraudType = null;
       });
+
+  Future<void> _pickType() async {
+    final k = await showFraudTypePicker(context, current: _fraudType);
+    if (k == null || !mounted) return;
+    setState(() => _fraudType = k.isEmpty ? null : k);
+  }
 
   // ───────── 화면 ─────────
 
@@ -347,6 +358,13 @@ class _CounselScreenState extends State<CounselScreen> {
           }));
         }
       case _Step.story:
+        // 처음 이야기할 때 사기 유형을 직접 고를 수 있다 (선택. 안 고르면 상담사가 분류)
+        if (_answer == null && !_notice) {
+          choices.add(_choice(
+              _fraudType == null ? '사기 유형 고르기 (선택)' : '유형: ${fraudTypeLabel(_fraudType)} (바꾸기)',
+              small: true,
+              onTap: _pickType));
+        }
         // 시연용 가상 사건 예시 (입력칸에 넣기만, 보내기는 직접)
         if (_answer == null &&
             !_notice &&
@@ -470,6 +488,7 @@ class _CounselScreenState extends State<CounselScreen> {
         const SizedBox(height: 6),
         _row('지금 위치', _stage.label + (_notice ? ' · 통지서 받음' : '')),
         _row('말씀하신 내용', p.text),
+        if (_fraudType != null) _row('사기 유형', fraudTypeLabel(_fraudType) ?? ''),
         if (widget.caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
         const SizedBox(height: 6),
         Text(
@@ -605,11 +624,53 @@ class _CounselScreenState extends State<CounselScreen> {
               decoration: BoxDecoration(color: Px.warn, border: Border.all(color: Px.ink, width: 2)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Text('먼저 챙길 것', style: TextStyle(fontFamily: Px.title, fontSize: 17)),
+                if (a.tipsByAi)
+                  const Text('AI가 정리한 안내예요. 법령·기관으로 확인한 내용이 아니니 참고만 해 주세요.',
+                      style: TextStyle(fontSize: 11, color: Px.red, height: 1.4)),
                 for (final t in a.typeTips)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text('· $t', style: const TextStyle(fontSize: 13, height: 1.5)),
                   ),
+              ]),
+            ),
+          ],
+          if (a.typeHelp.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('이 유형에서 도움받을 곳', style: TextStyle(fontFamily: Px.title, fontSize: 17)),
+                for (final h in a.typeHelp)
+                  InkWell(
+                    onTap: () async {
+                      await Clipboard.setData(ClipboardData(text: h.$2));
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('${h.$1} ${h.$2} 를 복사했어요')));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(children: [
+                              TextSpan(text: h.$1, style: const TextStyle(fontWeight: FontWeight.bold)),
+                              TextSpan(text: '\n${h.$3}', style: const TextStyle(color: Px.sub, fontSize: 12)),
+                            ]),
+                            style: const TextStyle(fontSize: 13, height: 1.4),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(h.$2, style: const TextStyle(fontSize: 13, color: Px.blue)),
+                      ]),
+                    ),
+                  ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('누르면 번호·주소가 복사돼요.', style: TextStyle(fontSize: 11, color: Px.faint)),
+                ),
               ]),
             ),
           ],
