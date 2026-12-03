@@ -142,6 +142,7 @@ class LawGoKrSource:
         self._mst_cache: dict[str, str | None] = {}
         self._official: dict[str, str] = {}  # 찾는 이름 → 법제처가 돌려준 정식 이름 (화면·인용에는 이 이름을 쓴다)
         self._law_cache: dict[str, list[dict]] = {}
+        self._info: dict[str, dict] = {}  # MST → 기본정보(시행일자 등). 점검 도구용
 
     async def _search_laws(self, query: str) -> list[dict]:
         out: list[dict] = []
@@ -198,7 +199,10 @@ class LawGoKrSource:
                 params={"OC": self._oc, "target": "law", "type": "JSON", "MST": mst},
             )
             r.raise_for_status()
-            units = _as_list(r.json().get("법령", {}).get("조문", {}).get("조문단위"))
+            doc = r.json().get("법령", {})
+            if isinstance(doc.get("기본정보"), dict):
+                self._info[mst] = doc["기본정보"]
+            units = _as_list(doc.get("조문", {}).get("조문단위"))
             self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
         return self._law_cache[mst]
 

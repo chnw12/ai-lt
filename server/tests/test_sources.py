@@ -202,3 +202,18 @@ def test_title_uses_official_name_and_oc_is_masked(caplog):
     with caplog.at_level(logging.INFO, logger="httpx"):
         logging.getLogger("httpx").info('HTTP Request: GET http://x/DRF/lawSearch.do?OC=secretoc&target=law "HTTP/1.1 200 OK"')
     assert "secretoc" not in caplog.text and "OC=***" in caplog.text
+
+
+def test_check_all_laws_collects_names_and_articles():
+    """점검 도구가 코드 속 법령·조문을 모으는지 (법제처는 부르지 않음)"""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("chk", Path(__file__).resolve().parents[1] / "deploy" / "check_all_laws.py")
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    laws, arts = chk.collect()
+    assert "공소청법" in laws and "형사소송법" in laws
+    assert ("공소청법", 57, None) in arts and ("형사소송법", 245, 7) in arts
+    assert any("피해자산" in n for n in laws)
+    assert not any("기한은" in n for n in laws)  # "항고 기한은 공소청법" 같은 앞말 제거
