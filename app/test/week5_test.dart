@@ -75,6 +75,9 @@ void main() {
     expect(agenciesFor(CaseStage.beforeReport).map((a) => a.contact), contains('112'));
     expect(agenciesFor(CaseStage.trial).map((a) => a.contact), isNot(contains('112')));
     expect(agenciesFor(CaseStage.trial).map((a) => a.contact), contains('132'));
+    // 더치트는 고소 전·수사 중에만 (재판 중엔 안 보임)
+    expect(agenciesFor(CaseStage.beforeReport).map((a) => a.contact), contains('thecheat.co.kr'));
+    expect(agenciesFor(CaseStage.trial).map((a) => a.contact), isNot(contains('thecheat.co.kr')));
   });
 
   test('결과 목록은 지금 단계 것이 먼저', () {

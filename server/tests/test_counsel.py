@@ -245,6 +245,8 @@ def test_fraud_type_normalize_and_late_stage():
     from counsel.fraud_types import normalize
     assert normalize(None) == "other" and normalize("모름") == "other"
     assert normalize("중고거래") == "secondhand" and normalize("INVEST") == "invest"
+    from counsel.fraud_types import TYPE_TIPS
+    assert any("더치트" in t for t in TYPE_TIPS["secondhand"])
     client, _ = make_client(GOOD)
     body = client.post("/counsel", json={"stage": "trial", "message": "재판 중"}).json()
     # 재판 단계에서는 유형별 "먼저 챙길 것"을 보여주지 않는다

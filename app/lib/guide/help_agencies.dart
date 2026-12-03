@@ -23,6 +23,10 @@ const agencies = <Agency>[
       urgent: true, stages: {CaseStage.beforeReport, CaseStage.police}),
   Agency('경찰청 사이버범죄 신고시스템', 'ecrm.police.go.kr', '인터넷 사기 신고, 상대 계좌·번호 피해 이력 조회',
       stages: {CaseStage.beforeReport, CaseStage.police}),
+  // 민간 서비스(경찰 신고를 대신하지 않음). 등록 방법·비용은 사이트에서 확인 (2026-12 클라우드에서 사이트 접속이 막혀 직접 확인 못 함)
+  Agency('더치트 (민간 사기 정보 공유)', 'thecheat.co.kr',
+      '상대 계좌·번호로 피해 신고가 있는지 찾아보고, 내 피해도 등록해 다른 사람 피해를 막아요. 경찰 신고와는 별개예요',
+      stages: {CaseStage.beforeReport, CaseStage.police}),
   Agency('대한법률구조공단', '132', '무료 법률 상담, 형편에 따라 소송 도움(소송구조)'),
   Agency('범죄피해자지원센터', '1577-1295', '피해자 상담, 생계·심리 지원 연결'),
 ];
