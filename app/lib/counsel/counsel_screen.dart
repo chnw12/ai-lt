@@ -75,6 +75,8 @@ class _CounselScreenState extends State<CounselScreen> {
   String? _fraudType; // 사용자가 고른 사기 유형 (null/'' 이면 서버 AI가 고름)
   final _answerKey = GlobalKey(); // 답변이 오면 답변 맨 위가 보이게 스크롤
   String? _resumeTitle; // 이어하기로 연 사건 이름 (있으면 첫 인사 대신 이어서 묻기)
+  // 지금 상담에 붙어 있는 저장 사건. "처음부터"를 누르면 null 로 떼어서 새 이야기에 이전 사건 기록(금액·타임라인)이 섞이지 않게 한다.
+  late int? _caseId = widget.caseId;
 
   @override
   void initState() {
@@ -84,9 +86,9 @@ class _CounselScreenState extends State<CounselScreen> {
 
   /// 이어하기: 저장한 사건의 단계에서 바로 이어간다 (12/3 폰 테스트: 첫 인사부터 다시 나옴)
   Future<void> _loadResumed() async {
-    if (widget.repo == null || widget.caseId == null) return;
-    final b = await widget.repo!.load(widget.caseId!);
-    if (b == null || !mounted || _step != _Step.start) return;
+    if (widget.repo == null || _caseId == null) return;
+    final b = await widget.repo!.load(_caseId!);
+    if (b == null || !mounted || _caseId == null || _step != _Step.start) return;
     setState(() {
       _resumeTitle = b.record.title;
       _stage = b.record.stage;
@@ -155,8 +157,8 @@ class _CounselScreenState extends State<CounselScreen> {
     String summary = '';
     List<TimelineEvent> timeline = const [];
     List<EvidenceItem> evidence = const [];
-    if (widget.repo != null && widget.caseId != null) {
-      final b = await widget.repo!.load(widget.caseId!);
+    if (widget.repo != null && _caseId != null) {
+      final b = await widget.repo!.load(_caseId!);
       if (b != null) {
         summary = _redactor.redact(b.record.summary).text;
         timeline = [
@@ -230,6 +232,7 @@ class _CounselScreenState extends State<CounselScreen> {
 
   void _restart() => setState(() {
         _resumeTitle = null;
+        _caseId = null;
         _step = _Step.start;
         _log.clear();
         _typed.clear();
@@ -518,7 +521,7 @@ class _CounselScreenState extends State<CounselScreen> {
         _row('지금 위치', _stage.label + (_notice ? ' · 통지서 받음' : '')),
         _row('말씀하신 내용', p.text),
         if (_fraudType != null) _row('사기 유형', fraudTypeLabel(_fraudType) ?? ''),
-        if (widget.caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
+        if (_caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
         const SizedBox(height: 6),
         Text(
           p.count > 0
@@ -569,8 +572,8 @@ class _CounselScreenState extends State<CounselScreen> {
   DocFacts _factsFromCounsel() => DocFacts(stage: _stage, saidInCounsel: List.of(_typed));
 
   Future<DocFacts> _facts() async {
-    if (widget.repo != null && widget.caseId != null) {
-      final b = await widget.repo!.load(widget.caseId!);
+    if (widget.repo != null && _caseId != null) {
+      final b = await widget.repo!.load(_caseId!);
       if (b != null) {
         return DocFacts(
           stage: _stage,
@@ -615,12 +618,12 @@ class _CounselScreenState extends State<CounselScreen> {
 
   void _openRecord(CounselAnswer a) {
     if (widget.repo == null) return;
-    if (widget.caseId != null) {
+    if (_caseId != null) {
       pxPush(
           context,
           (_) => CaseRecordScreen(
                 repo: widget.repo!,
-                caseId: widget.caseId!,
+                caseId: _caseId!,
                 todo: a.todo,
                 saidInCounsel: List.of(_typed),
                 notice: _answeredNotice,
@@ -818,7 +821,7 @@ class _CounselScreenState extends State<CounselScreen> {
                 child: Row(children: [
                   Expanded(
                     child: Text(
-                        widget.caseId != null ? '내 사건 기록 (증거 목록·타임라인)' : '내 사건 기록 적기 (증거 목록·타임라인)',
+                        _caseId != null ? '내 사건 기록 (증거 목록·타임라인)' : '내 사건 기록 적기 (증거 목록·타임라인)',
                         style: const TextStyle(fontSize: 13)),
                   ),
                   const Text('›'),

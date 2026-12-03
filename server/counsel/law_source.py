@@ -149,6 +149,15 @@ class LawGoKrSource:
             self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
         return self._law_cache[mst]
 
+    @staticmethod
+    def _authority(law: str, u: dict) -> Authority:
+        no = int(u.get("조문번호"))
+        sub = int(u["조문가지번호"]) if u.get("조문가지번호") else None
+        label = article_label(no, sub)
+        title = f"{law} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
+        return Authority(id=f"law:{law}:{label}", title=title, text=_flatten_article(u),
+                         url=f"https://www.law.go.kr/법령/{law}/{label}")
+
     async def search(self, query: str, limit: int = 3) -> list[Authority]:
         ref = parse_ref(query)
         if ref is None:
@@ -163,17 +172,25 @@ class LawGoKrSource:
             u_sub = u.get("조문가지번호")
             if (str(u_sub) if u_sub else None) != (str(sub) if sub else None):
                 continue
-            label = article_label(no, sub)
-            title = f"{law} {label}" + (f"({u['조문제목']})" if u.get("조문제목") else "")
-            return [
-                Authority(
-                    id=f"law:{law}:{label}",
-                    title=title,
-                    text=_flatten_article(u),
-                    url=f"https://www.law.go.kr/법령/{law}/{label}",
-                )
-            ]
+            return [self._authority(law, u)]
         return []
+
+    async def search_topic(self, law: str, keywords: list[str], limit: int = 3) -> list[Authority]:
+        """조문 번호를 몰라도, 그 법의 조문 제목·내용에 키워드가 든 조문을 찾는다. (제목에 든 것을 먼저)
+        번호가 개정으로 바뀌었거나 AI 가 번호를 틀려도 주제로 찾을 수 있게 하는 보조 수단."""
+        law = canonical_law(law)
+        mst = await self._find_mst(law)
+        if not mst:
+            return []
+        scored: list[tuple[int, dict]] = []
+        for u in await self._articles(mst):
+            title = u.get("조문제목") or ""
+            body = _flatten_article(u)
+            score = 3 * sum(k in title for k in keywords) + sum(k in body for k in keywords)
+            if score:
+                scored.append((score, u))
+        scored.sort(key=lambda x: -x[0])
+        return [self._authority(law, u) for _, u in scored[:limit]]
 
 
 class McpLawSource:
@@ -230,6 +247,11 @@ class StaticLawSource:
 
     def __init__(self, authorities: list[Authority]) -> None:
         self._all = authorities
+
+    async def search_topic(self, law: str, keywords: list[str], limit: int = 3) -> list[Authority]:
+        law = canonical_law(law)
+        hits = [a for a in self._all if a.id.startswith(f"law:{law}:") and any(k in a.title or k in a.text for k in keywords)]
+        return hits[:limit]
 
     async def search(self, query: str, limit: int = 3) -> list[Authority]:
         ref = parse_ref(query)

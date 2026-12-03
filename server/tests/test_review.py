@@ -190,3 +190,26 @@ def test_no_articles_means_pending_not_passed():
     body = c.post("/ask", json={"question": "배상명령이 뭐예요?"}).json()
     assert body["review"]["status"] == "pending" and "조문" in body["review"]["reason"]
     assert rv.seen == []  # 검토 AI 를 부르지도 않음
+
+
+def test_http_reviewer_ladder_falls_back_on_400_and_remembers(monkeypatch):
+    """12/3 폰 재테스트: Groq 400 → strict+옵션 → strict → 느슨한 스키마 → JSON 모드 순으로 단순하게 다시 시도"""
+    seen = []
+
+    def handler(req):
+        b = json.loads(req.content)
+        rf = b["response_format"]
+        seen.append("json_object" if rf["type"] == "json_object" else ("strict" if rf["json_schema"]["strict"] else "loose"))
+        if rf["type"] != "json_object":
+            return httpx.Response(400, json={"error": {"message": "nope"}})
+        ok = '{"checks":[{"n":1,"basis":"","verdict":"ok","error_type":"none","fix":""}]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": ok}}]})
+
+    _mock(monkeypatch, handler)
+    rv = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1", {"reasoning_effort": "none"})
+    out = asyncio.run(rv.review("q", ["문장"], [A1]))
+    assert out.issues == []
+    assert seen == ["strict", "strict", "loose", "json_object"]
+    seen.clear()
+    asyncio.run(rv.review("q", ["문장"], [A1]))
+    assert seen == ["json_object"]  # 통한 단계를 기억

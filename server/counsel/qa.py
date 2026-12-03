@@ -65,9 +65,22 @@ TOPIC_QUERIES: list[tuple[tuple[str, ...], list[str]]] = [
     (("불송치", "이의신청"), ["형사소송법 제245조의6", "형사소송법 제245조의7"]),
     (("불기소", "항고"), ["공소청법 제57조", "형사소송법 제258조"]),
     (("재정신청",), ["형사소송법 제260조"]),
-    (("고소",), ["형사소송법 제223조", "형사소송법 제237조"]),
+    (("고소", "경찰", "신고"), ["형사소송법 제223조", "형사소송법 제237조"]),
     (("진술", "재판에서 말", "의견"), ["형사소송법 제294조의2"]),
 ]
+
+
+# 번호로 못 찾을 때(번호가 바뀌었거나 AI 가 틀렸을 때) 그 법에서 제목·내용에 이 말이 든 조문을 찾는다
+TOPIC_SEARCH: list[tuple[tuple[str, ...], str, list[str]]] = [
+    (("환급", "지급정지", "보이스피싱", "피해구제", "사기이용계좌"), _TELECOM, ["피해구제", "환급", "지급정지", "사기이용계좌"]),
+    (("경찰", "신고", "고소"), "형사소송법", ["고소"]),
+    (("배상명령",), "소송촉진 등에 관한 특례법", ["배상명령"]),
+]
+
+
+def topic_searches(question: str) -> list[tuple[str, list[str]]]:
+    q = question.replace(" ", "")
+    return [(law, kws) for words, law, kws in TOPIC_SEARCH if any(w in q for w in words)]
 
 
 def topic_queries(question: str) -> list[str]:
@@ -118,6 +131,14 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
                 auths.setdefault(a.id, a)
         except Exception:
             pass
+    # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
+    if not auths and hasattr(laws, "search_topic"):
+        for law, kws in topic_searches(q):
+            try:
+                for a in await laws.search_topic(law, kws, limit=3):
+                    auths.setdefault(a.id, a)
+            except Exception:
+                pass
     auth_list = list(auths.values())[:6]
 
     out = await llm.ask(

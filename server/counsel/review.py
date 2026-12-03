@@ -18,6 +18,7 @@ Groq 무료 한도(분당 8천 토큰, 하루 20만 토큰) 때문에 보내는 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from typing import Literal, Protocol
@@ -155,6 +156,14 @@ def _schema() -> dict:
     }
 
 
+log = logging.getLogger("counsel.review")
+
+# JSON 모드(스키마 없음)일 때 프롬프트로 모양을 알려 준다
+_JSON_SHAPE = (
+    '반드시 이 모양의 JSON 하나만 답한다: {"checks":[{"n":1,"basis":"조문 id 또는 빈 문자열","verdict":"ok 또는 issue",'
+    '"error_type":"none|no_basis|wrong_article|outdated|overclaim|missing_condition|other","fix":"고친 문장 또는 빈 문자열"}]}'
+)
+
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
 
@@ -167,25 +176,44 @@ class OpenAICompatReviewer:
         self._key, self._model, self._url = api_key, model, base_url.rstrip("/") + "/chat/completions"
         self._extra = extra or {}
         self._timeout = timeout
+        self._works_from: int | None = None
 
     async def review(self, question: str, sentences: list[str], auths: list[Authority]) -> _ReviewOut:
         user = _review_input(question, sentences, auths)
-        body = {
+        base = {
             "model": self._model,
             "messages": [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
-            "temperature": 0,
             "max_tokens": 1500,
-            "response_format": {"type": "json_schema",
-                                "json_schema": {"name": "review_checks", "strict": True, "schema": _schema()}},
         }
+        strict = {"type": "json_schema", "json_schema": {"name": "review_checks", "strict": True, "schema": _schema()}}
+        loose = {"type": "json_schema", "json_schema": {"name": "review_checks", "strict": False, "schema": _schema()}}
+        # 400(요청 모양 거절)이면 한 단계씩 단순하게 다시 시도한다. 한 번 통한 단계는 기억해서 다음부터 바로 쓴다.
+        # 12/3 폰 재테스트: Groq 가 400 을 줘서 매번 실패 → 원인 모를 때를 대비한 사다리.
+        ladder: list[tuple[str, dict]] = [
+            ("strict+옵션", {**base, "temperature": 0, "response_format": strict, **self._extra}),
+            ("strict", {**base, "temperature": 0, "response_format": strict}),
+            ("느슨한 스키마", {**base, "response_format": loose}),
+            ("JSON 모드", {**base, "messages": [
+                {"role": "system", "content": REVIEW_SYSTEM + "\n\n" + _JSON_SHAPE}, base["messages"][1]],
+                "response_format": {"type": "json_object"}}),
+        ]
+        start = self._works_from if self._works_from is not None else 0
         headers = {"Authorization": f"Bearer {self._key}"}
+        r = None
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as c:
-                r = await c.post(self._url, json={**body, **self._extra}, headers=headers)
-                if r.status_code == 400 and self._extra:  # 모델이 추가 옵션을 모르면 한 번만 빼고 다시
+                for i in range(start, len(ladder)):
+                    label, body = ladder[i]
                     r = await c.post(self._url, json=body, headers=headers)
+                    if r.status_code != 400:
+                        if r.status_code == 200:
+                            self._works_from = i
+                        break
+                    # 서버 로그에만 남긴다 (키·요청 본문은 안 남김, 오류 글만 앞 300자)
+                    log.warning("교차검토 400 [%s]: %s", label, (r.text or "")[:300].replace("\n", " "))
         except httpx.HTTPError:
             raise ReviewUnavailable("검토 AI 에 연결하지 못했어요") from None
+        assert r is not None
         if r.status_code == 429:
             raise ReviewUnavailable("검토 AI 무료 사용량이 잠시 꽉 찼어요")
         if r.status_code in (401, 403):
@@ -199,6 +227,7 @@ class OpenAICompatReviewer:
                 content = content.strip("`").removeprefix("json").strip()
             return _CheckOut.model_validate_json(content).to_review()
         except Exception:
+            log.warning("교차검토 응답 모양 불일치: %s", (r.text or "")[:200].replace("\n", " "))
             raise ReviewUnavailable("검토 AI 응답 모양이 맞지 않았어요") from None
 
 
