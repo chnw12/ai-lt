@@ -33,6 +33,11 @@ def _clean(name: str) -> str:
     return name
 
 
+def retired_names() -> set[str]:
+    """pipeline.RENAMED 의 옛 이름. 폐지된 게 정상이라 문제로 세지 않는다."""
+    return {canonical_law(old.rsplit(" 제", 1)[0]) for old in pipeline.RENAMED}
+
+
 def collect() -> tuple[dict[str, set[str]], dict[tuple[str, int, int | None], set[str]]]:
     laws: dict[str, set[str]] = {}
     arts: dict[tuple[str, int, int | None], set[str]] = {}
@@ -89,6 +94,7 @@ async def main(quiet: bool) -> None:
     laws, arts = collect()
     src = LawGoKrSource()
     info: dict[str, tuple[str, str | None, str]] = {}  # 코드 이름 → (판정, mst, 현행 이름)
+    retired = retired_names()
 
     print("=== 1) 법령 이름 (코드에 적힌 이름 ↔ 법제처 현행) ===")
     for law in sorted(laws):
@@ -123,6 +129,11 @@ async def main(quiet: bool) -> None:
                 found2 = []
             near = sorted({(x.get("법령명한글") or "") for x in found2
                            if not (x.get("법령명한글") or "").endswith(("시행령", "시행규칙"))})[:5]
+        if law in retired:  # 일부러 남겨 둔 옛 이름(폐지·이관). 현행 법령에 없는 게 정상
+            info[law] = ("폐지", None, "")
+            if not quiet:
+                print(f"  ○  {law}  → 폐지된 옛 이름 (의도됨, pipeline.RENAMED)  ← {_short(laws[law])}")
+            continue
         status = "다름" if near else "못 찾음"
         info[law] = (status, None, near[0] if near else "")
         print(f"  ✗  {law}  → {status}. 법제처 비슷한 이름: {near or '없음 (폐지됐거나 이름이 크게 바뀜)'}  ← {_short(laws[law])}")
@@ -132,6 +143,10 @@ async def main(quiet: bool) -> None:
     for (law, no, sub) in sorted(arts, key=lambda k: (k[0], k[1], k[2] or 0)):
         label = f"{law} 제{no}조" + (f"의{sub}" if sub else "")
         status, mst, _ = info.get(law, ("?", None, ""))
+        if status == "폐지":
+            if not quiet:
+                print(f"  ○  {label}: 폐지된 옛 이름이라 확인 안 함 (의도됨)")
+            continue
         if status != "일치":
             print(f"  -  {label}: 법령 이름이 일치하지 않아 확인 못 함 ({status})")
             bad += 1
@@ -155,7 +170,7 @@ async def main(quiet: bool) -> None:
             bad += 1
         if deleted or not quiet:
             print(f"  {'✗' if deleted else '✓'}  {label}({title}){'  ← 삭제된 조문' if deleted else ''}  ← {_short(arts[(law, no, sub)])}")
-    print(f"\n요약: 법령 {len(laws)}개 중 이름 문제 {sum(1 for v in info.values() if v[0] != '일치')}개, 조문 {len(arts)}개 중 문제 {bad}개")
+    print(f"\n요약: 법령 {len(laws)}개 중 이름 문제 {sum(1 for v in info.values() if v[0] not in ('일치', '폐지'))}개, 조문 {len(arts)}개 중 문제 {bad}개")
 
 
 if __name__ == "__main__":
