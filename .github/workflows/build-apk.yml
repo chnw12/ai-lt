@@ -1,0 +1,39 @@
+name: build-apk
+# 테스트용 APK 만들기 (디버그 서명). 결과: 이 실행의 Artifacts + 'test-apk' 릴리스(미리보기)
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-jhb1nx]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: android 폴더 만들고 설정 (setup_app.ps1 과 같은 일)
+        working-directory: app
+        run: |
+          flutter create --org kr.ac.daelim --project-name ai_lt --platforms android /tmp/ai_lt_create
+          cp -r /tmp/ai_lt_create/android .
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q android.permission.INTERNET $M || sed -i '0,/<manifest[^>]*>/s//&\n    <uses-permission android:name="android.permission.INTERNET"\/>/' $M
+          sed -i 's/<application/<application\n        android:allowBackup="false"\n        android:fullBackupContent="false"/' $M
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts
+          flutter pub get
+      - name: 빌드
+        working-directory: app
+        run: flutter build apk --release
+      - name: 올리기
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp app/build/app/outputs/flutter-apk/app-release.apk ai-lt-test.apk
+          gh release delete test-apk --yes --cleanup-tag || true
+          gh release create test-apk ai-lt-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "테스트용 APK" --notes "가상 사건만 쓰세요. 디버그 서명 테스트 빌드."
+      - uses: actions/upload-artifact@v4
+        with: { name: ai-lt-test-apk, path: ai-lt-test.apk }
