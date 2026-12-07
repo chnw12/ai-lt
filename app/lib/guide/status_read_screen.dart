@@ -1,0 +1,158 @@
+// 사건 조회 화면 읽기 (5주차). 경찰청·검찰(공소청)·법원 사건 조회 화면이나 통지 문자를 복사해 붙이면
+// 서버 /status 가 지금 결과(불송치·송치·불기소·기소·판결 등)를 찾고, 이어서 후속 안내(할 일·법령 기한)를 보여준다.
+// 사이트에 로그인하거나 긁어오지 않는다. 보내기 전에 이름·연락처·계좌·사건번호를 가린다.
+// 이 파일을 빼려면: 이 파일과 followup_screen.dart 의 "조회 화면·문자 붙여넣기" 버튼(_readScreen)만 지우면 된다.
+import 'package:flutter/material.dart';
+
+import '../counsel/counsel_api.dart';
+import '../counsel/redactor.dart';
+import '../data/models.dart';
+import '../docs/doc_templates.dart';
+import '../ui/pixel.dart';
+import 'followup_screen.dart';
+import 'guide_api.dart';
+
+class StatusReadScreen extends StatefulWidget {
+  const StatusReadScreen({super.key, required this.stage, this.facts, this.api});
+  final CaseStage stage;
+  final DocFacts? facts;
+  final GuideApi? api;
+
+  @override
+  State<StatusReadScreen> createState() => _StatusReadScreenState();
+}
+
+class _StatusReadScreenState extends State<StatusReadScreen> {
+  late final GuideApi _api = widget.api ?? GuideApi();
+  final _input = TextEditingController();
+  StatusRead? _res;
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    final text = _input.text.trim();
+    if (text.isEmpty || _loading) return;
+    final masked = Redactor().redact(text).text; // 원본은 기기 안에만 남는다
+    setState(() {
+      _loading = true;
+      _error = null;
+      _res = null;
+    });
+    try {
+      final r = await _api.readStatus(masked);
+      if (mounted) setState(() => _res = r);
+    } on CounselApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openFollowup(Outcome o) async {
+    final r = await pxPush<FollowupResult>(
+        context,
+        (_) => FollowupScreen(
+            stage: widget.stage, facts: widget.facts, api: widget.api, initial: o));
+    if (r != null && mounted) Navigator.of(context).pop(r);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Px.paper,
+        appBar: AppBar(title: const Text('조회 화면 읽기')),
+        body: SafeArea(
+          top: false,
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+            const Text('경찰청 사건 조회, 대한민국 법원 나의 사건검색, 검찰(공소청) 사건 조회 화면이나 통지 문자의 글을 '
+                '길게 눌러 복사한 뒤 아래에 붙여 주세요.',
+                style: TextStyle(fontSize: 15, height: 1.6)),
+            const SizedBox(height: 6),
+            const Text('앱은 사이트에 로그인하지 않아요. 붙인 글의 이름·연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요.',
+                style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _input,
+              minLines: 6,
+              maxLines: 10,
+              maxLength: 5000,
+              decoration: const InputDecoration(
+                  border: OutlineInputBorder(), hintText: '여기에 붙여넣기', filled: true, fillColor: Colors.white),
+            ),
+            const SizedBox(height: 6),
+            PixelButton(
+              onTap: _loading ? null : _read,
+              color: Px.blue,
+              minHeight: 52,
+              alignment: Alignment.center,
+              child: Text(_loading ? '읽는 중이에요…' : '결과 찾기',
+                  style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
+            ),
+            const SizedBox(height: 14),
+            if (_error != null) Text(_error!, style: const TextStyle(color: Px.red, fontSize: 14, height: 1.5)),
+            if (_res != null) ..._result(_res!),
+          ]),
+        ),
+      );
+
+  List<Widget> _result(StatusRead r) {
+    final o = r.outcome;
+    if (o == null) {
+      return [
+        _box('결과를 찾지 못했어요', [
+          const Text('붙인 글만으로는 불송치·송치·불기소·기소·판결 중 어느 것인지 확실하지 않아요. 추측하지 않을게요.\n'
+              '"처분결과"나 "결정" 칸이 함께 들어가게 다시 복사하거나, 아래에서 직접 골라 주세요.',
+              style: TextStyle(fontSize: 14, height: 1.6)),
+        ]),
+        const SizedBox(height: 8),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('받은 결과 직접 고르기')),
+      ];
+    }
+    return [
+      _box('읽은 결과', [
+        Align(alignment: Alignment.centerLeft, child: PixelTag(o.label, size: 18)),
+        const SizedBox(height: 6),
+        Text('근거가 된 글: "${r.matchedText}"', style: const TextStyle(fontSize: 13, height: 1.5)),
+        if (r.agency.isNotEmpty)
+          Text('기관: ${r.agency}', style: const TextStyle(fontSize: 13, height: 1.5)),
+      ]),
+      if (r.dates.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        _box('화면에 적힌 날짜', [
+          for (final d in r.dates)
+            Text('· ${d.$1.isEmpty ? '' : '${d.$1} '}${d.$2}', style: const TextStyle(fontSize: 14, height: 1.5)),
+          const Text('날짜는 화면에 적힌 그대로예요. 기한은 이 날짜를 직접 확인해서 세어 주세요.',
+              style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+        ]),
+      ],
+      const SizedBox(height: 6),
+      Text(r.method == 'ai' ? 'AI 가 읽었어요. 맞는지 꼭 확인해 주세요.' : '글에서 낱말로 찾았어요. 맞는지 확인해 주세요.',
+          style: const TextStyle(fontSize: 12, color: Px.sub)),
+      const SizedBox(height: 10),
+      PixelButton(
+        onTap: () => _openFollowup(o),
+        color: Px.blue,
+        minHeight: 52,
+        alignment: Alignment.center,
+        child: Text('"${o.label}" 할 일 보기 ›',
+            style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
+      ),
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('틀렸어요, 직접 고를게요')),
+    ];
+  }
+
+  Widget _box(String title, List<Widget> children) => Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
+          const SizedBox(height: 4),
+          ...children,
+        ]),
+      );
+}

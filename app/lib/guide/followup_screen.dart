@@ -10,6 +10,7 @@ import '../screens/doc_draft_screen.dart';
 import '../ui/pixel.dart';
 import 'guide_api.dart';
 import 'help_agencies.dart';
+import 'status_read_screen.dart';
 
 /// 상담 화면으로 돌려주는 값: 다음 단계로 이어서 상담할지
 class FollowupResult {
@@ -86,6 +87,13 @@ class _FollowupScreenState extends State<FollowupScreen> {
         ),
       );
 
+  /// 조회 화면 글을 읽어 결과를 찾으면 그 후속 안내까지 보고, 상담으로 이어갈 값을 위로 돌려준다
+  Future<void> _readScreen() async {
+    final r = await pxPush<FollowupResult>(
+        context, (_) => StatusReadScreen(stage: widget.stage, facts: widget.facts, api: widget.api));
+    if (r != null && mounted) Navigator.of(context).pop(r);
+  }
+
   List<Widget> _pick() => [
         const Text('통지서나 판결에서 받은 결과를 골라 주세요.\n이름을 몰라도 아래 설명이 맞는 것을 고르면 돼요.',
             style: TextStyle(fontSize: 15, height: 1.6)),
@@ -103,6 +111,17 @@ class _FollowupScreenState extends State<FollowupScreen> {
             ),
           ),
         const SizedBox(height: 4),
+        PixelButton(
+          onTap: _readScreen,
+          color: Px.sand,
+          minHeight: 56,
+          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('조회 화면·문자 붙여넣기', style: TextStyle(fontFamily: Px.title, fontSize: 19)),
+            Text('경찰·검찰·법원 조회 화면의 글을 복사해 오면 앱이 결과를 찾아 줘요',
+                style: TextStyle(fontSize: 12, color: Px.sub)),
+          ]),
+        ),
+        const SizedBox(height: 10),
         const Text('잘 모르겠으면 상담으로 돌아가 통지서 문구를 그대로 적어 주세요.',
             style: TextStyle(fontSize: 12, color: Px.sub)),
       ];

@@ -96,6 +96,32 @@ class QaAnswer {
       );
 }
 
+/// 사건 조회 화면 읽기 결과 (서버 status.py)
+class StatusRead {
+  StatusRead(this.outcome, this.matchedText, this.agency, this.dates, this.redactedCount, this.method);
+  final Outcome? outcome; // 못 읽었으면 null
+  final String matchedText; // 판단 근거가 된 화면 속 글
+  final String agency;
+  final List<(String context, String text)> dates; // 화면에 적힌 날짜 그대로
+  final int redactedCount;
+  final String method; // rule | ai | none
+
+  factory StatusRead.fromJson(Map<String, dynamic> j) {
+    final code = j['outcome'] as String?;
+    return StatusRead(
+      code == null ? null : Outcome.values.where((o) => o.code == code).firstOrNull,
+      (j['matched_text'] as String?) ?? '',
+      (j['agency'] as String?) ?? '',
+      [
+        for (final d in (j['dates'] as List? ?? const []))
+          ((d['context'] as String?) ?? '', d['text'] as String)
+      ],
+      (j['redacted_count'] as int?) ?? 0,
+      (j['method'] as String?) ?? 'none',
+    );
+  }
+}
+
 class DraftPolish {
   DraftPolish(this.paragraphs, this.fixed, this.notes);
   final List<String> paragraphs;
@@ -137,6 +163,10 @@ class GuideApi {
 
   Future<FollowupAnswer> followup(Outcome o) async =>
       FollowupAnswer.fromJson(await _post('/followup', {'outcome': o.code}));
+
+  /// text 는 이미 가린 조회 화면·통지 문자 글
+  Future<StatusRead> readStatus(String text) async =>
+      StatusRead.fromJson(await _post('/status', {'text': text}));
 
   /// question·history 는 이미 가린 글
   Future<QaAnswer> ask(String question, List<(String role, String text)> history) async =>
