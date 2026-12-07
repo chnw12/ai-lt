@@ -10,6 +10,7 @@ void main() {
   test('표 줄은 같은 줄의 설명을 날짜에 붙인다', () {
     expect(tableDates(_table), [('2099.03.04', '10:00 공판기일 변론종결'), ('2099.04.05', '10:00 선고기일')]);
     expect(tableDates('처분일 2099.12.01'), isEmpty);
+    expect(tableDates('$_table\n2099.04.05\t선고기일(법정 10:00)').length, 2);
   });
 
   test('근거 글이 뜻이 없으면 표의 줄로 바꾼다', () {

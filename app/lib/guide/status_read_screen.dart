@@ -18,13 +18,18 @@ final _rowDate = RegExp(r'^(\d{4}\.\d{2}\.\d{2})\.?\s+(\S.*)$');
 /// 법원 표처럼 "날짜 + 내용" 순서인 줄. 서버는 날짜 앞 글을 설명으로 붙여 표에서는 한 줄씩 밀리므로
 /// 표 줄이 있으면 앱이 같은 줄의 설명을 보여준다. 기일·선고 줄을 먼저 고르고 날짜 순으로 놓는다.
 List<(String date, String what)> tableDates(String text, [int max = 8]) {
-  final rows = <(String, String)>[];
+  // 같은 날의 같은 기일은 일반내용·상세·진행내용에 겹쳐 나오므로 설명이 가장 긴 한 줄만 남긴다
+  final byKey = <String, (String, String)>{};
   for (final line in text.split('\n')) {
     final m = _rowDate.firstMatch(line.trim());
     if (m == null || RegExp('송달|도달|발송').hasMatch(line)) continue;
     final row = (m.group(1)!, m.group(2)!.replaceAll(RegExp(r'\s+'), ' ').trim());
-    if (!rows.contains(row)) rows.add(row);
+    final kind = RegExp('공판기일|선고기일|변론재개').firstMatch(row.$2)?.group(0) ?? row.$2;
+    final key = '${row.$1} $kind';
+    final old = byKey[key];
+    if (old == null || row.$2.length > old.$2.length) byKey[key] = row;
   }
+  final rows = byKey.values.toList();
   int rank((String, String) r) => RegExp('기일|선고|판결').hasMatch(r.$2) ? 0 : 1;
   rows.sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : b.$1.compareTo(a.$1));
   return rows.take(max).toList()..sort((a, b) => a.$1.compareTo(b.$1));
