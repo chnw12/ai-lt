@@ -1,6 +1,9 @@
 // 사건 조회 사이트를 앱 안에서 열어 주는 화면 (5주차). 사용자가 직접 사건번호를 넣고 조회하고,
 // 결과 화면이 뜨면 "이 화면 읽기"로 화면 글을 가져간다. 앱은 로그인·본인인증·입력을 대신하지 않는다.
 // 이 파일을 빼려면: status_read_screen.dart 의 사이트 열기 버튼(_openSite)과 pubspec 의 webview_flutter 를 지운다.
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -8,7 +11,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../ui/pixel.dart';
 
 class CaseSite {
-  const CaseSite(this.name, this.url, this.hint);
+  const CaseSite(this.name, this.url, this.hint, {this.collect = false});
+
+  /// true 면 사용자가 거쳐 간 결과 화면(상세보기·탭)의 글을 모아서 함께 읽는다 (법원)
+  final bool collect;
   final String name;
   final String url;
   final String hint;
@@ -17,10 +23,31 @@ class CaseSite {
 /// 시작 주소. 사이트가 바뀌었으면 열린 화면에서 직접 찾아 들어가면 된다.
 const caseSites = [
   CaseSite('법원 나의 사건검색', 'https://ssgo.scourt.go.kr/ssgo/index.on?cortId=www',
-      '법원·사건번호·당사자명과 자동입력방지문자를 입력해 조회해요'),
+      '법원·사건번호·당사자명과 자동입력방지문자를 입력해 조회해요. 상세보기·진행내용은 앱이 알아서 열어 읽어요', collect: true),
   CaseSite('경찰·검찰(공소청) 사건조회', 'https://www.kics.go.kr/?menuCd=ppm00105',
       '형사사법포털이에요. 간편인증 등으로 로그인한 뒤 사건을 조회해요'),
 ];
+
+/// 이미 담은 글에 새 화면의 처음 보는 줄만 덧붙인다
+void addScreenText(List<String> lines, String text) {
+  final seen = lines.toSet();
+  for (final raw in text.split('\n')) {
+    final line = raw.trim();
+    if (line.isEmpty || line.startsWith('※') || line.contains('나타낸 표')) continue;
+    if (seen.add(line)) lines.add(line);
+  }
+}
+
+/// 서버 한도에 맞춘다. 길면 앞(기본 내용)과 뒤(최근 진행)를 남긴다.
+String fitScreenText(String text, [int max = 5000]) {
+  if (text.length <= max) return text;
+  final head = max * 3 ~/ 5;
+  return '${text.substring(0, head)}\n…\n${text.substring(text.length - (max - head - 3))}';
+}
+
+/// 검색 입력 화면이 아니라 조회 결과 화면인지
+bool looksLikeResult(String text) =>
+    text.contains('사건번호') && RegExp('접수일|종국결과|기일내용|진행내용').hasMatch(text) && !text.contains('자동입력방지');
 
 class StatusWebScreen extends StatefulWidget {
   const StatusWebScreen({super.key, required this.site});
@@ -53,6 +80,84 @@ if(!window.__aiLtPatched){window.__aiLtPatched=true;window.open=function(u){if(u
     ))
     ..loadRequest(Uri.parse(widget.site.url));
 
+  // 화면과 그 안의 프레임(같은 사이트만 읽을 수 있다) 글을 모두 모은다
+  static const _textJs = r"""
+(function(){function t(d){var s=d.body?d.body.innerText:'';d.querySelectorAll('iframe').forEach(function(f){
+try{if(f.offsetParent&&f.contentDocument)s+='\n'+t(f.contentDocument);}catch(e){}});return s;}return t(document);})()
+""";
+
+  // 이름이 label 인, 보이는 탭·버튼 중 index 번째를 누른다 (-1 이면 마지막)
+  static String _clickJs(String label, [int index = -1]) => """
+(function(){var l=[].filter.call(document.querySelectorAll('a,button,[role=tab],input[type=button],[onclick],.w2trigger'),function(e){
+return e.offsetParent&&(e.innerText||e.value||e.title||'').trim()==='$label';});
+var e=l[$index<0?l.length-1:$index];if(!e)return false;e.click();return true;})()
+""";
+
+  final _lines = <String>[];
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.site.collect) {
+      // 상세보기처럼 잠깐 열었다 닫는 화면도 놓치지 않게 주기적으로 담는다
+      _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => _capture());
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<String> _screenText() async {
+    final raw = (await _c.runJavaScriptReturningResult(_textJs)).toString();
+    try {
+      final v = jsonDecode(raw);
+      if (v is String) return v.trim();
+    } catch (_) {}
+    return raw.trim();
+  }
+
+  Future<void> _capture() async {
+    try {
+      final text = await _screenText();
+      // 결과가 한 번 보인 뒤에는 상세 화면처럼 모양이 다른 화면도 담는다
+      final inside = _lines.isNotEmpty && text.length > 100 && !text.contains('자동입력방지');
+      if (mounted && (looksLikeResult(text) || inside)) addScreenText(_lines, text);
+    } catch (_) {}
+  }
+
+  /// 탭·버튼을 누르고, 화면이 다 뜨면(글이 더 안 바뀌면) 담는다
+  Future<bool> _openAndCapture(String label, [int index = -1]) async {
+    if (await _c.runJavaScriptReturningResult(_clickJs(label, index)) != true) return false;
+    var before = '';
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final now = await _screenText();
+      if (i > 0 && now.length > 100 && now == before) break;
+      before = now;
+    }
+    await _capture();
+    return true;
+  }
+
+  /// 법원: 일반내용 → 상세보기 하나씩 → 진행내용까지 열어 읽고, 지나간 화면에서 담은 글과 합친다
+  Future<String> _collectAll() async {
+    final now = await _screenText();
+    if (!looksLikeResult(now) && _lines.isEmpty) return now;
+    addScreenText(_lines, now);
+    await _openAndCapture('일반내용');
+    for (var i = 0; i < 6; i++) {
+      if (!await _openAndCapture('상세보기', i)) break;
+      await _openAndCapture('일반내용');
+    }
+    await _openAndCapture('진행내용');
+    await _openAndCapture('일반내용');
+    return _lines.join('\n');
+  }
+
   Future<void> _openExternal() async {
     final u = await _c.currentUrl();
     await launchUrl(Uri.parse(u ?? widget.site.url), mode: LaunchMode.externalApplication);
@@ -62,12 +167,8 @@ if(!window.__aiLtPatched){window.__aiLtPatched=true;window.open=function(u){if(u
   Future<void> _read() async {
     setState(() => _reading = true);
     try {
-      final raw = await _c.runJavaScriptReturningResult('document.body ? document.body.innerText : ""');
-      var text = raw.toString();
-      if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
-        text = text.substring(1, text.length - 1);
-      }
-      text = text.replaceAll(r'\n', '\n').replaceAll(r'\"', '"').replaceAll(r'\t', ' ').replaceAll(r'\\', r'\');
+      _timer?.cancel();
+      final text = widget.site.collect ? fitScreenText(await _collectAll()) : await _screenText();
       if (mounted) Navigator.of(context).pop(text.trim());
     } catch (_) {
       if (mounted) {
@@ -98,7 +199,23 @@ if(!window.__aiLtPatched){window.__aiLtPatched=true;window.open=function(u){if(u
                   '로그인·본인인증은 직접 해 주세요. 앱은 입력한 것을 저장하지 않아요. 안 열리면 위 오른쪽 버튼으로 기본 브라우저에서 열고, 결과 글을 복사해 붙여넣어도 돼요.',
                   style: const TextStyle(fontSize: 12, height: 1.4)),
             ),
-            Expanded(child: WebViewWidget(controller: _c)),
+            Expanded(
+              child: Stack(children: [
+                WebViewWidget(controller: _c),
+                if (_reading && widget.site.collect)
+                  const Positioned.fill(
+                    child: ColoredBox(
+                      color: Px.paper,
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 14),
+                        Text('상세보기와 진행내용까지 읽고 있어요.\n잠시만 기다려 주세요.',
+                            textAlign: TextAlign.center, style: TextStyle(fontSize: 15, height: 1.6)),
+                      ]),
+                    ),
+                  ),
+              ]),
+            ),
             Padding(
               padding: const EdgeInsets.all(8),
               child: PixelButton(
