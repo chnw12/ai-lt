@@ -13,6 +13,40 @@ import 'followup_screen.dart';
 import 'guide_api.dart';
 import 'status_web_screen.dart';
 
+final _rowDate = RegExp(r'^(\d{4}\.\d{2}\.\d{2})\.?\s+(\S.*)$');
+
+/// 법원 표처럼 "날짜 + 내용" 순서인 줄. 서버는 날짜 앞 글을 설명으로 붙여 표에서는 한 줄씩 밀리므로
+/// 표 줄이 있으면 앱이 같은 줄의 설명을 보여준다. 기일·선고 줄을 먼저 고르고 날짜 순으로 놓는다.
+List<(String date, String what)> tableDates(String text, [int max = 8]) {
+  final rows = <(String, String)>[];
+  for (final line in text.split('\n')) {
+    final m = _rowDate.firstMatch(line.trim());
+    if (m == null || RegExp('송달|도달|발송').hasMatch(line)) continue;
+    final row = (m.group(1)!, m.group(2)!.replaceAll(RegExp(r'\s+'), ' ').trim());
+    if (!rows.contains(row)) rows.add(row);
+  }
+  int rank((String, String) r) => RegExp('기일|선고|판결').hasMatch(r.$2) ? 0 : 1;
+  rows.sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : b.$1.compareTo(a.$1));
+  return rows.take(max).toList()..sort((a, b) => a.$1.compareTo(b.$1));
+}
+
+/// 근거 글에 결과를 알 수 있는 말이 없으면(예: "피고인선택") 표에서 그런 말이 있는 가장 최근 줄로 바꾼다
+String clearerQuote(Outcome o, String quote, List<(String, String)> rows) {
+  final words = RegExp(switch (o) {
+    Outcome.indicted => '기소|공소|공판|선고기일|재판',
+    Outcome.verdict => '선고|판결|종국',
+    Outcome.policeNoReferral => '불송치',
+    Outcome.policeSuspended => '수사중지|수사 중지',
+    Outcome.policeReferred => '송치',
+    Outcome.prosecutionNoIndict => '불기소|혐의|각하|기소유예',
+  });
+  if (words.hasMatch(quote)) return quote;
+  for (final r in rows.reversed) {
+    if (words.hasMatch(r.$2)) return '${r.$1} ${r.$2}';
+  }
+  return quote;
+}
+
 class StatusReadScreen extends StatefulWidget {
   const StatusReadScreen({super.key, required this.stage, this.facts, this.api});
   final CaseStage stage;
@@ -28,6 +62,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   StatusRead? _res;
+  List<(String, String)> _rows = const [];
   String? _error;
   bool _loading = false;
 
@@ -62,7 +97,10 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     try {
       final r = await _api.readStatus(masked);
       if (mounted) {
-        setState(() => _res = r);
+        setState(() {
+          _res = r;
+          _rows = tableDates(masked);
+        });
         // 결과가 화면 아래에 생기므로 보이게 내려 준다
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -153,15 +191,17 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
       _box('읽은 결과', [
         Align(alignment: Alignment.centerLeft, child: PixelTag(o.label, size: 18)),
         const SizedBox(height: 6),
-        Text('근거가 된 글: "${r.matchedText}"', style: const TextStyle(fontSize: 13, height: 1.5)),
+        Text('근거가 된 글: "${clearerQuote(o, r.matchedText, _rows)}"', style: const TextStyle(fontSize: 13, height: 1.5)),
         if (r.agency.isNotEmpty)
           Text('기관: ${r.agency}', style: const TextStyle(fontSize: 13, height: 1.5)),
       ]),
-      if (r.dates.isNotEmpty) ...[
+      if (r.dates.isNotEmpty || _rows.isNotEmpty) ...[
         const SizedBox(height: 10),
         _box('화면에 적힌 날짜', [
-          for (final d in r.dates)
-            Text('· ${d.$1.isEmpty ? '' : '${d.$1} '}${d.$2}', style: const TextStyle(fontSize: 14, height: 1.5)),
+          for (final line in _rows.isNotEmpty
+              ? [for (final row in _rows) '${row.$1} ${row.$2}']
+              : [for (final d in r.dates) '${d.$1.isEmpty ? '' : '${d.$1} '}${d.$2}'])
+            Text('· $line', style: const TextStyle(fontSize: 14, height: 1.5)),
           const Text('날짜는 화면에 적힌 그대로예요. 기한은 이 날짜를 직접 확인해서 세어 주세요.',
               style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
         ]),
