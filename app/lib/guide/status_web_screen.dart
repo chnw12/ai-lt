@@ -38,11 +38,46 @@ void addScreenText(List<String> lines, String text) {
   }
 }
 
-/// 서버 한도에 맞춘다. 길면 앞(기본 내용)과 뒤(최근 진행)를 남긴다.
+final _noise = RegExp(r'전자소송|법적인 효력|인터넷으로 보실|^(사건번호로 검색|일반내용|진행내용|검색화면|청사배치|상세보기|맨위로|확인)$');
+final _key = RegExp('선고|판결|종국|확정|송치|기소|처분|항소|상고|변론|공판|기일|배상|합의|공탁|구속|결과|죄명');
+final _date = RegExp(r'\d{4}\.\d{2}\.\d{2}');
+final _delivery = RegExp('송달|도달|발송');
+
+/// 서버 한도에 맞춘다. 넘치면 안내 문구를 빼고, 중요한 줄부터 골라 원래 순서대로 담는다.
+/// 순서: 맨 앞의 기본 내용 → 재판 결과·기일 낱말이 있는 줄 → 날짜 있는 줄(송달 제외) → 나머지.
+/// 같은 순위 안에서는 뒤쪽(최근 진행)을 먼저 담는다.
 String fitScreenText(String text, [int max = 5000]) {
   if (text.length <= max) return text;
-  final head = max * 3 ~/ 5;
-  return '${text.substring(0, head)}\n…\n${text.substring(text.length - (max - head - 3))}';
+  final lines = [
+    for (final l in text.split('\n'))
+      if (!_noise.hasMatch(l.trim())) l.trim()
+  ];
+  int rank(int i) {
+    if (i < 30) return 0;
+    final l = lines[i];
+    if (_delivery.hasMatch(l)) return 4;
+    if (_key.hasMatch(l)) return 1;
+    return _date.hasMatch(l) ? 2 : 3;
+  }
+
+  final order = List<int>.generate(lines.length, (i) => i)
+    ..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      if (r != 0) return r;
+      return rank(a) == 0 ? a.compareTo(b) : b.compareTo(a);
+    });
+  final picked = <int>{};
+  var used = 0;
+  for (final i in order) {
+    final n = lines[i].length + 1;
+    if (used + n > max) continue;
+    picked.add(i);
+    used += n;
+  }
+  return [
+    for (var i = 0; i < lines.length; i++)
+      if (picked.contains(i)) lines[i]
+  ].join('\n');
 }
 
 /// 검색 입력 화면이 아니라 조회 결과 화면인지
