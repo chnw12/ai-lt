@@ -116,8 +116,8 @@ class _FollowupScreenState extends State<FollowupScreen> {
           color: Px.sand,
           minHeight: 56,
           child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('조회 화면·문자 붙여넣기', style: TextStyle(fontFamily: Px.title, fontSize: 19)),
-            Text('경찰·검찰·법원 조회 화면의 글을 복사해 오면 앱이 결과를 찾아 줘요',
+            Text('내 사건 조회 열기', style: TextStyle(fontFamily: Px.title, fontSize: 19)),
+            Text('조회 사이트에서 사건번호로 조회하면 앱이 결과를 찾아 줘요',
                 style: TextStyle(fontSize: 12, color: Px.sub)),
           ]),
         ),

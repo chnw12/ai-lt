@@ -11,6 +11,7 @@ import '../docs/doc_templates.dart';
 import '../ui/pixel.dart';
 import 'followup_screen.dart';
 import 'guide_api.dart';
+import 'status_web_screen.dart';
 
 class StatusReadScreen extends StatefulWidget {
   const StatusReadScreen({super.key, required this.stage, this.facts, this.api});
@@ -25,6 +26,7 @@ class StatusReadScreen extends StatefulWidget {
 class _StatusReadScreenState extends State<StatusReadScreen> {
   late final GuideApi _api = widget.api ?? GuideApi();
   final _input = TextEditingController();
+  final _scroll = ScrollController();
   StatusRead? _res;
   String? _error;
   bool _loading = false;
@@ -32,7 +34,20 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
   @override
   void dispose() {
     _input.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  /// 조회 사이트를 앱 안에서 열고, 사용자가 조회한 화면의 글을 가져와 바로 읽는다
+  Future<void> _openSite(CaseSite site) async {
+    final text = await pxPush<String>(context, (_) => StatusWebScreen(site: site));
+    if (text == null || !mounted) return;
+    if (text.length < 5) {
+      setState(() => _error = '화면에서 글을 찾지 못했어요. 조회 결과가 뜬 뒤에 눌러 주세요.');
+      return;
+    }
+    _input.text = text.length > 5000 ? text.substring(0, 5000) : text;
+    await _read();
   }
 
   Future<void> _read() async {
@@ -46,7 +61,13 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     });
     try {
       final r = await _api.readStatus(masked);
-      if (mounted) setState(() => _res = r);
+      if (mounted) {
+        setState(() => _res = r);
+        // 결과가 화면 아래에 생기므로 보이게 내려 준다
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        });
+      }
     } on CounselApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -65,15 +86,30 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Px.paper,
-        appBar: AppBar(title: const Text('조회 화면 읽기')),
+        appBar: AppBar(title: const Text('내 사건 조회 읽기')),
         body: SafeArea(
           top: false,
-          child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
-            const Text('경찰청 사건 조회, 대한민국 법원 나의 사건검색, 검찰(공소청) 사건 조회 화면이나 통지 문자의 글을 '
-                '길게 눌러 복사한 뒤 아래에 붙여 주세요.',
+          child: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+            const Text('내 사건을 조회하는 사이트를 열어 사건번호를 넣고 조회한 뒤, "이 화면 읽기"를 누르면 앱이 지금 단계를 정리해요.',
                 style: TextStyle(fontSize: 15, height: 1.6)),
+            const SizedBox(height: 10),
+            for (final site in caseSites)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: PixelButton(
+                  onTap: () => _openSite(site),
+                  minHeight: 52,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${site.name} 열기', style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
+                    Text(site.hint, style: const TextStyle(fontSize: 12, color: Px.sub)),
+                  ]),
+                ),
+              ),
             const SizedBox(height: 6),
-            const Text('앱은 사이트에 로그인하지 않아요. 붙인 글의 이름·연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요.',
+            const Text('또는 화면이나 통지 문자의 글을 복사해 아래에 붙여 주세요.',
+                style: TextStyle(fontSize: 14, height: 1.5)),
+            const SizedBox(height: 6),
+            const Text('앱은 사이트에 로그인·인증을 대신하지 않고 입력한 것도 저장하지 않아요. 읽은 글의 이름·연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요.',
                 style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
             const SizedBox(height: 10),
             TextField(
