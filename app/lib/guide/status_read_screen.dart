@@ -90,7 +90,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
         body: SafeArea(
           top: false,
           child: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
-            const Text('내 사건을 조회하는 사이트를 열어 사건번호를 넣고 조회한 뒤, "이 화면 읽기"를 누르면 앱이 지금 단계를 정리해요.',
+            const Text('내 사건을 조회하는 사이트를 열어 조회한 뒤, "이 화면 읽기"를 누르면 앱이 지금 단계를 정리해요.',
                 style: TextStyle(fontSize: 15, height: 1.6)),
             const SizedBox(height: 10),
             for (final site in caseSites)
