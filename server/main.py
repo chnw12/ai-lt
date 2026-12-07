@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from counsel import counsel_router, draft_router, followup_router, qa_router
+from counsel import counsel_router, draft_router, followup_router, qa_router, status_router
 from counsel.law_source import make_law_source
 from counsel.llm import make_llm
 from counsel.review import make_reviewer
@@ -55,3 +55,4 @@ app.include_router(counsel_router)
 app.include_router(followup_router)  # 5주차: 결과별 후속 안내
 app.include_router(qa_router)  # 5주차: 일반 법률 질문
 app.include_router(draft_router)  # 5주차: 서류 초안 AI 다듬기
+app.include_router(status_router)  # 5주차: 사건 조회 화면 읽기

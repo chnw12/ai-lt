@@ -18,6 +18,8 @@ dependencies:
   http: ^1.2.0
   pdf: ">=3.11.0 <4.0.0"  # 5주차 PDF (옛 Flutter 에서도 맞는 판을 고르게 넓게)
   printing: ">=5.13.0 <6.0.0"
+  webview_flutter: ^4.14.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

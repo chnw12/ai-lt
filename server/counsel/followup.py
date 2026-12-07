@@ -170,7 +170,11 @@ router = APIRouter(tags=["followup"])
 
 @router.post("/followup", response_model=FollowupResponse)
 async def followup(req: FollowupRequest, laws: LawSource = Depends(get_law_source)) -> FollowupResponse:
-    info = OUTCOMES[req.outcome]
+    return await build_followup(req.outcome, laws)
+
+
+async def build_followup(outcome: str, laws: LawSource) -> FollowupResponse:
+    info = OUTCOMES[outcome]
     deadlines: list[Deadline] = []
     citations: list[Citation] = []
     failed = False
@@ -191,7 +195,7 @@ async def followup(req: FollowupRequest, laws: LawSource = Depends(get_law_sourc
                 quote = _SENT_SPLIT.split(a.text.strip())[0][:200]
             citations.append(Citation(id=a.id, title=a.title, quote=quote, url=a.url))
     return FollowupResponse(
-        outcome=req.outcome,
+        outcome=outcome,
         label=info.label,
         means=info.means,
         todo=info.todo,
