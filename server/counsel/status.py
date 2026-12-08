@@ -119,7 +119,7 @@ async def read_status(
         try:
             pick = await llm.ask(PICK_SYSTEM, text, StatusPick, max_tokens=300)
         except LLMBusy:
-            raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 시도해 주세요.")
+            raise HTTPException(status_code=503, detail="지금 AI가 몰려 있어요(사용량 한도나 과부하). 1분쯤 뒤에 다시 시도해 주세요.")
         except LLMRefused:
             raise HTTPException(status_code=502, detail="AI 가 이번 글을 읽지 못했어요. 글을 바꿔 다시 시도해 주세요.")
         except Exception as e:
