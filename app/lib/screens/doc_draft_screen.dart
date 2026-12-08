@@ -1,0 +1,528 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../docs/doc_templates.dart';
+import '../ui/pixel.dart';
+
+/// 서류 초안 만들기 (목업 7번, Doc-Draft.dc.html)
+/// ① 서류 고르기 → ② 상담에서 가져온 내용 확인 + 못 들은 것만 질문 → ③ 초안 → 완료
+/// 지금은 기기 안에서 양식 틀만 채운다 (서버 전송 없음). AI 작성·교차검토는 5주차에 연결.
+class DocDraftScreen extends StatefulWidget {
+  const DocDraftScreen({super.key, required this.facts, this.notice = false, this.initial});
+  final DocFacts facts;
+  final bool notice; // 불송치 등 통지서를 받은 상태
+  final DocKind? initial;
+
+  @override
+  State<DocDraftScreen> createState() => _DocDraftScreenState();
+}
+
+enum _S { pick, fill, draft, done }
+
+class _DocDraftScreenState extends State<DocDraftScreen> {
+  _S _step = _S.pick;
+  DocKind _doc = DocKind.statement;
+  final Map<String, List<String>> _ans = {};
+  bool _editing = false;
+  bool _edited = false;
+  bool _checked = false;
+  bool _showWhy = false;
+  bool _copied = false;
+  final _text = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initial != null) {
+      _doc = widget.initial!;
+      _step = _S.fill;
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  List<DocPara> get _paras => buildDraft(_doc, widget.facts, _ans);
+
+  void _make() => setState(() {
+        _step = _S.draft;
+        _editing = false;
+        _edited = false;
+        _checked = false;
+        _text.text = draftPlainText(_doc, _paras);
+      });
+
+  void _back() => setState(() {
+        _step = _S.pick;
+        _ans.clear();
+        _editing = false;
+        _edited = false;
+        _checked = false;
+      });
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: _text.text));
+    if (!mounted) return;
+    setState(() {
+      _copied = true;
+      _step = _S.done;
+    });
+  }
+
+  void _pdf() => ScaffoldMessenger.of(context)
+      .showSnackBar(const SnackBar(content: Text('PDF 내려받기는 5주차에 붙여요. 지금은 "글 복사"로 옮겨 쓸 수 있어요.')));
+
+  String get _stepLabel => switch (_step) {
+        _S.pick => '1/3 고르기',
+        _S.fill => '2/3 확인',
+        _S.draft => '3/3 초안',
+        _S.done => '완료',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Px.paper,
+      appBar: AppBar(
+        title: Text(_step == _S.pick ? '서류 초안 만들기' : _doc.label),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: Center(
+                child: Text(_stepLabel, style: const TextStyle(fontSize: 12, color: Px.sub))),
+          ),
+        ],
+      ),
+      body: Column(children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            children: [
+              PixelPopIn(
+                key: ValueKey(_step),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: switch (_step) {
+                    _S.pick => _pick(),
+                    _S.fill => _fill(),
+                    _S.draft => _draft(),
+                    _S.done => _done(),
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        _bottom(),
+      ]),
+    );
+  }
+
+  // ① 고르기
+  List<Widget> _pick() {
+    final rec = recommendedDocs(widget.facts.stage, notice: widget.notice);
+    final order = [
+      ...DocKind.values.where(rec.contains),
+      ...DocKind.values.where((k) => !rec.contains(k))
+    ];
+    return [
+      Text.rich(
+        TextSpan(children: [
+          const TextSpan(text: '상담에서 말씀하신 내용으로 서류 초안을 만들어 드려요.\n지금은 '),
+          TextSpan(
+              text: widget.notice ? '통지서를 받은 상태' : widget.facts.stage.label,
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          const TextSpan(text: '라 맨 위 서류를 먼저 추천해요.'),
+        ]),
+        style: const TextStyle(fontSize: 15, height: 1.6),
+      ),
+      const SizedBox(height: 12),
+      for (final k in order)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: PixelButton(
+            onTap: () => setState(() {
+              _doc = k;
+              _ans.clear();
+              _step = _S.fill;
+            }),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                    child: Text(k.label,
+                        style: const TextStyle(fontFamily: Px.title, fontSize: 20, color: Px.ink))),
+                if (rec.contains(k))
+                  Container(
+                    color: Px.blue,
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: const Text('지금 단계 추천',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                  ),
+              ]),
+              const SizedBox(height: 4),
+              Text(k.when, style: const TextStyle(fontSize: 13, color: Px.sub, height: 1.5)),
+            ]),
+          ),
+        ),
+      _note('고소장처럼 법적 판단이 많이 들어가는 서류는 만들지 않아요. 고소는 경찰서 민원실 안내를 따르거나 '
+          '대한법률구조공단(132)에 물어보세요.'),
+    ];
+  }
+
+  // ② 확인 + 질문
+  List<Widget> _fill() {
+    final qs = questionsFor(_doc, amount: widget.facts.amount);
+    return [
+      _section('상담에서 가져온 내용', [
+        for (final (k, v) in widget.facts.overview)
+          Container(
+            padding: const EdgeInsets.only(bottom: 4, top: 4),
+            decoration:
+                const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFC9C3B5)))),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('✓ $k', style: const TextStyle(fontSize: 13, color: Px.sub)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(v,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+            ]),
+          ),
+        const SizedBox(height: 6),
+        const Text('이름·사건번호·연락처는 넣지 않고, 초안에 노란 빈칸으로 남겨 둬요. 직접 채워 주세요.',
+            style: TextStyle(fontSize: 12, color: Px.sub)),
+      ]),
+      const SizedBox(height: 12),
+      for (final q in qs) ...[
+        _question(q),
+        const SizedBox(height: 12),
+      ],
+      const Text('모르는 건 비워 둬도 돼요. 초안에 노란 빈칸으로 남겨 둘게요.',
+          style: TextStyle(fontSize: 12, color: Px.sub)),
+    ];
+  }
+
+  Widget _question(DocQuestion q) {
+    final picked = _ans[q.id] ?? const <String>[];
+    final answered = picked.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: Colors.white, border: Border.all(color: answered ? Px.ink : Px.red, width: 2)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(answered ? '✓ 답했어요' : '상담에서 아직 못 들은 내용',
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.bold, color: answered ? Px.green : Px.red)),
+        const SizedBox(height: 8),
+        Text(q.q, style: const TextStyle(fontSize: 15, height: 1.5)),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final o in q.options)
+            _toggleChip(
+                o,
+                picked.contains(o),
+                () => setState(() {
+                      final list = [...picked];
+                      if (list.contains(o)) {
+                        list.remove(o);
+                      } else {
+                        if (!q.multi) list.clear();
+                        list.add(o);
+                      }
+                      _ans[q.id] = list;
+                    })),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _toggleChip(String label, bool on, VoidCallback onTap) => Semantics(
+        selected: on,
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 38),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+                color: on ? Px.ink : Colors.white, border: Border.all(color: Px.ink, width: 2)),
+            child: Text(label, style: TextStyle(fontSize: 13, color: on ? Colors.white : Px.ink)),
+          ),
+        ),
+      );
+
+  // ③ 초안
+  List<Widget> _draft() => [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: Px.warn, border: Border.all(color: Px.ink, width: 2)),
+          child: const Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '상담 내용으로 만든 '),
+              TextSpan(text: '초안', style: TextStyle(fontWeight: FontWeight.bold)),
+              TextSpan(text: '이에요. 내 서류이니 꼭 읽고 내 말로 고친 뒤 '),
+              TextSpan(text: '직접', style: TextStyle(fontWeight: FontWeight.bold)),
+              TextSpan(text: ' 내 주세요. 결과를 보장하지 않아요.'),
+            ]),
+            style: TextStyle(fontSize: 12, height: 1.6),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(spacing: 12, runSpacing: 4, children: [
+          _legend('파란 줄', Px.chatLine, Px.blue, '상담·기록에서 가져온 말'),
+          _legend('노란 칸', Px.fillIn, null, '직접 채울 곳'),
+        ]),
+        const SizedBox(height: 10),
+        if (!_editing)
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+            decoration: pxBox(border: 2, shadow: 3),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(_doc.title,
+                  textAlign: TextAlign.center,
+                  style:
+                      const TextStyle(fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 14),
+              if (_edited)
+                Text(_text.text, style: const TextStyle(fontSize: 13, height: 1.75))
+              else
+                for (final p in _paras)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text.rich(
+                      TextSpan(children: [for (final s in p.segs) _span(s)]),
+                      textAlign: p.right ? TextAlign.right : TextAlign.left,
+                      style: const TextStyle(fontSize: 13, height: 1.75, color: Px.ink),
+                    ),
+                  ),
+            ]),
+          )
+        else ...[
+          const Text('직접 고치기 (내 말투로 바꿔도 좋아요)', style: TextStyle(fontSize: 12, color: Px.sub)),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _text,
+            minLines: 14,
+            maxLines: null,
+            onChanged: (_) => _edited = true,
+            style: const TextStyle(fontSize: 13, height: 1.7),
+            decoration: const InputDecoration(
+              filled: true,
+              fillColor: Colors.white,
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.zero, borderSide: BorderSide(color: Px.ink, width: 3)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
+                  borderSide: BorderSide(color: Px.blue, width: 3)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        PixelButton(
+          onTap: () => setState(() => _editing = !_editing),
+          minHeight: 44,
+          shadow: 0,
+          alignment: Alignment.center,
+          child: Text(_editing ? '고치기 끝' : '직접 고치기',
+              style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
+        ),
+        const SizedBox(height: 10),
+        _expander('이 초안은 어떻게 만들었나요?', _showWhy, () => setState(() => _showWhy = !_showWhy)),
+        if (_showWhy)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+            child: Text(
+              '· 상담에서 내가 적은 말과 "내 사건 기록"에 저장한 내용만 썼어요. 없는 사실은 넣지 않아요.\n'
+              '· 지금은 이 기기 안에서 양식 틀에 채웠어요. 서버나 AI로 보내지 않았어요.\n'
+              '· 기한은 넣지 않았어요. 기한은 상담 답변의 법령 조회 값으로 확인해 주세요.\n'
+              '· AI가 문장을 다듬고 교차검토(말하지 않은 사실·부풀린 표현 찾기)하는 건 다음 단계에서 붙여요.',
+              style: TextStyle(fontSize: 12, height: 1.6),
+            ),
+          ),
+      ];
+
+  InlineSpan _span(Seg s) => switch (s.kind) {
+        SegKind.plain => TextSpan(text: s.text),
+        SegKind.chat => TextSpan(
+            text: s.text,
+            style: const TextStyle(
+              backgroundColor: Px.chatLine,
+              decoration: TextDecoration.underline,
+              decorationColor: Px.blue,
+              decorationThickness: 2,
+            )),
+        SegKind.blank => TextSpan(text: s.text, style: const TextStyle(backgroundColor: Px.fillIn)),
+      };
+
+  Widget _legend(String name, Color bg, Color? line, String what) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+              color: bg,
+              border: line == null ? null : Border(bottom: BorderSide(color: line, width: 2))),
+          child: Text(name, style: const TextStyle(fontSize: 12)),
+        ),
+        Text(' $what', style: const TextStyle(fontSize: 12, color: Px.sub)),
+      ]);
+
+  // 완료
+  List<Widget> _done() => [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: pxBox(shadow: 3),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_copied ? '${_doc.label} 글을 복사했어요' : '${_doc.label} 초안을 만들었어요',
+                style: const TextStyle(fontFamily: Px.title, fontSize: 20)),
+            const SizedBox(height: 6),
+            const Text('메모장이나 한글 문서에 붙여 넣어 마무리해 주세요. 원본은 이 기기 밖으로 나가지 않았어요.',
+                style: TextStyle(fontSize: 13, color: Px.sub)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        _section('내기 전에 확인', const [
+          Text(
+              '1. 노란 칸(이름·사건번호·날짜)을 다 채웠나요?\n'
+              '2. 서명 또는 도장을 했나요?\n'
+              '3. 사건번호를 적어 담당 기관(경찰서·검찰청·법원)에 직접 내요. 방문 또는 우편',
+              style: TextStyle(fontSize: 13, height: 1.8)),
+        ]),
+        const SizedBox(height: 12),
+        _note('내기 전에 전문가에게 보여 주고 싶다면 대한법률구조공단(132)에서 무료 상담을 받을 수 있어요.'),
+      ];
+
+  Widget _bottom() {
+    final children = <Widget>[];
+    if (_step == _S.fill) {
+      children.add(PixelButton(
+        onTap: _make,
+        color: Px.blue,
+        minHeight: 48,
+        alignment: Alignment.center,
+        child: const Text('초안 만들기',
+            style: TextStyle(fontFamily: Px.title, fontSize: 19, color: Colors.white)),
+      ));
+    }
+    if (_step == _S.draft) {
+      children.addAll([
+        InkWell(
+          onTap: () => setState(() => _checked = !_checked),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: Checkbox(
+                value: _checked,
+                onChanged: (v) => setState(() => _checked = v ?? false),
+                shape: const RoundedRectangleBorder(),
+                side: const BorderSide(color: Px.ink, width: 2),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(top: 4),
+                child:
+                    Text('내가 직접 읽었고, 사실과 다른 부분은 고쳤어요', style: TextStyle(fontSize: 13, height: 1.5)),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: PixelButton(
+              onTap: _checked ? _pdf : null,
+              color: _checked ? Px.blue : const Color(0xFFC9C3B5),
+              minHeight: 48,
+              shadow: 0,
+              alignment: Alignment.center,
+              child: Text('PDF로 내려받기',
+                  style: TextStyle(
+                      fontFamily: Px.title,
+                      fontSize: 18,
+                      color: _checked ? Colors.white : const Color(0xFF6B6F80))),
+            ),
+          ),
+          const SizedBox(width: 8),
+          PixelButton(
+            onTap: _checked ? _copy : null,
+            minHeight: 48,
+            shadow: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            child: Text('글 복사',
+                style: TextStyle(
+                    fontFamily: Px.title, fontSize: 18, color: _checked ? Px.ink : Px.faint)),
+          ),
+        ]),
+      ]);
+    }
+    if (_step != _S.pick) {
+      children.add(TextButton(
+        onPressed: _back,
+        child: Text(
+            switch (_step) {
+              _S.done => '다른 서류 만들기',
+              _S.draft => '처음부터 다시 만들기',
+              _ => '다른 서류 고르기',
+            },
+            style: const TextStyle(fontSize: 13, color: Px.sub)),
+      ));
+    } else {
+      children.add(const Text('초안은 내가 고치고 직접 내는 서류예요 · 대신 제출하지 않아요',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Px.sub)));
+    }
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: const BoxDecoration(
+            color: Colors.white, border: Border(top: BorderSide(color: Px.ink, width: 3))),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children),
+      ),
+    );
+  }
+
+  Widget _section(String title, List<Widget> children) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
+          const SizedBox(height: 6),
+          ...children,
+        ]),
+      );
+
+  Widget _note(String t) => Container(
+        color: Px.sand,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Text(t, style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.6)),
+      );
+}
+
+/// "이 답은 어떻게 나왔나요? ▼" 같은 펼치기 버튼
+Widget _expander(String label, bool open, VoidCallback onTap) => Semantics(
+      button: true,
+      expanded: open,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(color: Px.paper, border: Border.all(color: Px.ink, width: 2)),
+          child: Text('$label ${open ? '▲' : '▼'}',
+              style: const TextStyle(fontSize: 13, color: Px.ink)),
+        ),
+      ),
+    );

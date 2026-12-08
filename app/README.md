@@ -46,6 +46,12 @@ flutter run --dart-define=API_BASE=http://10.0.2.2:8000      # 에뮬레이터 �
 - `lib/screens/case_list_screen.dart` 이어하기 화면 (저장 슬롯처럼)
 - `test/case_repository_test.dart` 저장 규칙 테스트 7개 (가상 사건 데이터)
 - `lib/counsel/counsel_screen.dart` 1:1 상담 화면 (도트 상담실 / 글로만 보기 전환, 상담 메모 미리보기, 확인 중 5단계, 답변 카드)
+- `lib/ui/pixel.dart` 도트 공통 부품: 목업 색, 각진 버튼·패널, 도트 캐릭터 그림(16×16), 뚝뚝 끊기는 움직임, 검은 화면 와이프 전환
+- `lib/ui/dot_scenes.dart` 홈 배경(하늘·구름·건물·보도), 둠칫둠칫 캐릭터, 도트 상담실(끄덕임·펜·김·말풍선)
+- `lib/screens/save_slots.dart` 홈 "이어하기 (불러오기)" 저장 슬롯 창
+- `lib/screens/case_record_screen.dart` 내 사건 기록 (증거 목록·타임라인 표·서류 초안 입구)
+- `lib/screens/doc_draft_screen.dart`, `lib/docs/doc_templates.dart` 서류 초안 만들기 (지금은 기기 안에서 양식 틀만 채움)
+- `assets/fonts/DoHyeon-Regular.ttf` 목업 제목 글꼴 (OFL, 무료)
 - `lib/counsel/redactor.dart` 보내기 전 가리기 (전화·계좌·주민번호·사건번호·이메일·이름). 서버도 같은 규칙으로 한 번 더 가림
 - `lib/counsel/counsel_api.dart` 서버 `POST /counsel` 호출
 - `test/redactor_test.dart` 가리기 테스트
@@ -65,5 +71,7 @@ adb shell run-as <패키지이름> cat databases/ai_lt_cases.db | head -c 64
 ## 아직 안 한 것
 - 앱 지우면 기록도 사라져요 (서버 무저장이라 의도된 동작). 다른 폰으로 옮기기는 없음
 - 캡처 사진 저장, 상담 대화 저장은 다음 단계
-- 도트 상담실은 그림 자리만 있음 (캐릭터 그림 오면 `_DotRoom` 안만 바꾸기)
-- 서류 초안 만들기 버튼은 자리만 있음
+- 캐릭터는 임시 오리지널 도트 그림. 이미지 받으면 `lib/ui/pixel.dart` 의 `Sprites` 만 바꾸기
+- 폰 설정에서 "애니메이션 줄이기(삭제)"를 켜면 도트 움직임이 멈춘 그림으로 나옴 (테스트도 이 상태로 돌림)
+- 서류 초안: AI 작성·교차검토, PDF 내려받기는 5주차. 지금은 "글 복사"만
+- "+ 캡처 올리기"(사진으로 진행 상황 읽기)는 서버 쪽 준비 필요
