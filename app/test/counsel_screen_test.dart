@@ -234,6 +234,62 @@ void main() {
     });
   }
 
+  testWidgets('보낸 말을 누르면 그때 받은 답변이 창에 다시 뜬다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    var calls = 0;
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async {
+          calls++;
+          final answer = _answer()
+            ..['stage_label'] = '위치 $calls'
+            ..['todo'] = ['할 일 $calls'];
+          return http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'});
+        }));
+
+    Future<void> ask(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await ask('첫 번째 말 (가상)');
+    expect(find.text('눌러서 이 말의 답변 다시 보기'), findsNothing); // 카드가 보이는 답은 제외
+
+    // 입력칸을 눌러 카드가 사라지면 방금 답도 다시 볼 수 있다
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 할 일 1'), findsNothing);
+    await tester.tap(find.text('첫 번째 말 (가상)'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 할 일 1'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await ask('두 번째 말 (가상)');
+    await tester.tap(find.text('첫 번째 말 (가상)'));
+    await tester.pumpAndSettle();
+    expect(find.text('이전 답변'), findsOneWidget);
+    expect(find.text('위치 1'), findsOneWidget);
+    expect(find.text('1. 할 일 1'), findsOneWidget);
+
+    // 창 안의 펼치기도 바로 반영된다
+    final sheet = find.byType(BottomSheet);
+    Finder inSheet(String s) => find.descendant(of: sheet, matching: find.textContaining(s));
+    await tester.ensureVisible(inSheet('이 답은 어떻게 나왔나요? ▼'));
+    await tester.tap(inSheet('이 답은 어떻게 나왔나요? ▼'));
+    await tester.pumpAndSettle();
+    expect(inSheet('이 답은 어떻게 나왔나요? ▲'), findsOneWidget);
+  });
+
   testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;

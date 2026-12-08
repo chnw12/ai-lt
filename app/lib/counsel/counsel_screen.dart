@@ -407,7 +407,10 @@ class _CounselScreenState extends State<CounselScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
                   children: [
                     for (var i = 0; i < _log.length; i++)
-                      if (_log[i].fromMe && _answerFor[i] != null && !identical(_answerFor[i], _answer))
+                      if (_log[i].fromMe &&
+                          _answerFor[i] != null &&
+                          // 지금 카드로 보이는 답변만 뺀다 (입력칸을 눌러 카드가 사라지면 다시 볼 수 있게)
+                          !(_step == _Step.answer && identical(_answerFor[i], _answer)))
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => _showPastAnswer(_answerFor[i]!),
@@ -815,7 +818,8 @@ class _CounselScreenState extends State<CounselScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('이전 답변', style: TextStyle(fontFamily: Px.title, fontSize: 20)),
-              _answerCard(a),
+              // 창은 화면의 setState 로는 다시 그려지지 않아서, 펼치기 토글용 갱신을 따로 넘긴다
+              StatefulBuilder(builder: (_, refresh) => _answerCard(a, onToggle: () => refresh(() {}))),
             ]),
           ),
         ),
@@ -823,7 +827,7 @@ class _CounselScreenState extends State<CounselScreen> {
     );
   }
 
-  Widget _answerCard(CounselAnswer a) => Padding(
+  Widget _answerCard(CounselAnswer a, {VoidCallback? onToggle}) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -951,7 +955,10 @@ class _CounselScreenState extends State<CounselScreen> {
             button: true,
             expanded: _showHow,
             child: InkWell(
-              onTap: () => setState(() => _showHow = !_showHow),
+              onTap: () {
+                setState(() => _showHow = !_showHow);
+                onToggle?.call();
+              },
               child: Container(
                 constraints: const BoxConstraints(minHeight: 40),
                 alignment: Alignment.centerLeft,
