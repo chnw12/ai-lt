@@ -201,6 +201,39 @@ void main() {
     expect(jsonEncode(sent.last).split(q).length - 1, 1);
   });
 
+  for (final hasQuestion in [true, false]) {
+    testWidgets('답변 뒤 입력칸을 누르면 ${hasQuestion ? '상담사 질문이' : '질문이 없으면 일반 문구가'} 대화창에 보인다',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 9000);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      const q = '통지서를 받은 날짜가 언제예요?';
+      const generic = '더 궁금한 게 있으면 적어 주세요.';
+      final answer = _answer();
+      if (!hasQuestion) answer['questions'] = <String>[];
+      final api = CounselApi(
+          baseUrl: 'https://t.example',
+          client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'})));
+
+      await tester.pumpWidget(_app(CounselScreen(api: api)));
+      await tester.tap(find.text('방금 피해를 알았어요'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '어제');
+      await tester.pumpAndSettle();
+      expect(find.text(q), hasQuestion ? findsOneWidget : findsNothing);
+      expect(find.text(generic), hasQuestion ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
