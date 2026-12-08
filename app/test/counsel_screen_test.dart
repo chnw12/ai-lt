@@ -129,6 +129,29 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    const button = '내 사건 조회로 지금 상황 가져오기';
+    final cases = {null: false, '경찰 수사 중': false, '검찰 처분': false, '재판 중': true, '판결 이후': true};
+
+    for (final entry in cases.entries) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_app(const CounselScreen()));
+      if (entry.key == null) {
+        await tester.tap(find.text('방금 피해를 알았어요')); // 고소 전
+      } else {
+        await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(entry.key!));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text(button), entry.value ? findsOneWidget : findsNothing,
+          reason: entry.key ?? '고소 전');
+    }
+  });
+
   testWidgets('서버가 바쁘면 안내를 보여주고 다시 맡길 수 있다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
