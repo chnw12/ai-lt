@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/models.dart';
+import '../ui/open_link.dart';
 import '../ui/pixel.dart';
 
 class Agency {
@@ -78,12 +79,8 @@ class _HelpAgenciesState extends State<HelpAgencies> {
         if (_open) ...[
           for (final a in list)
             InkWell(
-              onTap: () async {
-                await Clipboard.setData(ClipboardData(text: a.contact));
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text('${a.name} ${a.contact} 를 복사했어요')));
-              },
+              onTap: () => openContact(context, a.name, a.contact),
+              onLongPress: () => copyContact(context, a.name, a.contact),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 decoration:
@@ -107,7 +104,7 @@ class _HelpAgenciesState extends State<HelpAgencies> {
             ),
           const Padding(
             padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
-            child: Text('누르면 번호·주소가 복사돼요. 2026년 12월 기준이라 바뀌었을 수 있어요.',
+            child: Text('누르면 전화나 사이트로 이동하고, 길게 누르면 복사돼요. 2026년 12월 기준이라 바뀌었을 수 있어요.',
                 style: TextStyle(fontSize: 11, color: Px.faint)),
           ),
         ],

@@ -18,6 +18,7 @@ import '../screens/case_record_screen.dart';
 import '../screens/doc_draft_screen.dart';
 import '../summary/summary_screen.dart';
 import '../ui/dot_scenes.dart';
+import '../ui/open_link.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
 import 'redactor.dart';
@@ -807,12 +808,8 @@ class _CounselScreenState extends State<CounselScreen> {
                 const Text('이 유형에서 도움받을 곳', style: TextStyle(fontFamily: Px.title, fontSize: 17)),
                 for (final h in a.typeHelp)
                   InkWell(
-                    onTap: () async {
-                      await Clipboard.setData(ClipboardData(text: h.$2));
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('${h.$1} ${h.$2} 를 복사했어요')));
-                    },
+                    onTap: () => openContact(context, h.$1, h.$2),
+                    onLongPress: () => copyContact(context, h.$1, h.$2),
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -832,7 +829,7 @@ class _CounselScreenState extends State<CounselScreen> {
                   ),
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text('누르면 번호·주소가 복사돼요.', style: TextStyle(fontSize: 11, color: Px.faint)),
+                  child: Text('누르면 전화나 사이트로 이동하고, 길게 누르면 복사돼요.', style: TextStyle(fontSize: 11, color: Px.faint)),
                 ),
               ]),
             ),
