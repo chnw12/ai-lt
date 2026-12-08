@@ -31,7 +31,7 @@ DateTime? _parse(String d) {
 
 /// rows: (날짜 "2026.12.22", 내용). 재판(기소) 결과로 읽었을 때만 만든다.
 CaseProgress? readProgress(Outcome outcome, List<(String, String)> rows, {DateTime? now}) {
-  if (outcome != Outcome.indicted && outcome != Outcome.verdict) return null;
+  if (outcome != Outcome.indicted) return null; // 판결이 난 결과를 '재판 중'으로 저장하지 않는다
   final today = now ?? DateTime.now();
   bool isPlanned(DateTime? d) => d != null && !d.isBefore(DateTime(today.year, today.month, today.day));
 
@@ -67,8 +67,7 @@ CaseProgress? readProgress(Outcome outcome, List<(String, String)> rows, {DateTi
 
   final awaiting = closing != null &&
       sentence != null &&
-      sentence.$1.compareTo(closing.$1) >= 0 &&
-      outcome == Outcome.indicted;
+      sentence.$1.compareTo(closing.$1) >= 0;
   if (awaiting) {
     final past = !isPlanned(_parse(sentence.$1));
     return CaseProgress(
