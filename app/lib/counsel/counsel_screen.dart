@@ -124,7 +124,10 @@ class _CounselScreenState extends State<CounselScreen> {
         _Step.story => _notice
             ? '통지서가 왔군요. 적힌 문구를 그대로 적어 주세요.'
             : (_answer != null
-                ? '더 궁금한 게 있으면 적어 주세요.'
+                // 답변에서 상담사가 물은 말이 있으면 그 질문을 그대로 보여준다 (이미 대화 기록에 남겼으면 일반 문구)
+                ? (_answer!.questions.isNotEmpty && !identical(_keptQuestionsOf, _answer)
+                    ? _answer!.questions.join('\n')
+                    : '더 궁금한 게 있으면 적어 주세요.')
                 : _resumeTitle != null
                     ? '"$_resumeTitle" 사건을 이어서 볼게요. 지금 위치는 "${_stage.label}"이에요.\n'
                         '그 뒤로 생긴 일이나 궁금한 것을 적어 주세요. 저장한 사건 기록도 같이 볼게요.'
