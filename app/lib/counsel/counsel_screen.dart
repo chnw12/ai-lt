@@ -303,35 +303,35 @@ class _CounselScreenState extends State<CounselScreen> {
   }
 
   Widget _topBar() => Container(
-        padding: const EdgeInsets.only(left: 4, right: 2),
+        padding: const EdgeInsets.only(left: 4, right: 4),
         decoration: pxBox(shadow: 3),
         child: Row(children: [
           TextButton(
             onPressed: () => Navigator.of(context).maybePop(),
             style: TextButton.styleFrom(foregroundColor: Px.ink, minimumSize: const Size(44, 44)),
-            child: const Text('◀ 홈', style: TextStyle(fontFamily: Px.title, fontSize: 18)),
+            child: const Text('◀ 뒤로', style: TextStyle(fontFamily: Px.title, fontSize: 18)),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+            style: TextButton.styleFrom(
+              backgroundColor: Px.ink,
+              foregroundColor: Colors.white,
+              shape: const RoundedRectangleBorder(),
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
+            child: const Text('홈', style: TextStyle(fontFamily: Px.title, fontSize: 16)),
           ),
           const Spacer(),
           Semantics(
             toggled: _textOnly,
             child: TextButton(
               onPressed: () => setState(() => _textOnly = !_textOnly),
-              style: TextButton.styleFrom(
-                backgroundColor: Px.ink,
-                foregroundColor: Colors.white,
-                shape: const RoundedRectangleBorder(),
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
+              style: TextButton.styleFrom(foregroundColor: Px.sub, minimumSize: const Size(44, 44)),
               child: Text(_textOnly ? '도트로 보기' : '글로만 보기',
                   style: const TextStyle(fontFamily: Px.title, fontSize: 16)),
             ),
-          ),
-          const Spacer(),
-          TextButton(
-            onPressed: _restart,
-            style: TextButton.styleFrom(foregroundColor: Px.sub, minimumSize: const Size(44, 44)),
-            child: const Text('처음부터', style: TextStyle(fontFamily: Px.title, fontSize: 16)),
           ),
         ]),
       );
