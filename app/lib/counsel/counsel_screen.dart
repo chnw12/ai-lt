@@ -115,7 +115,13 @@ class _CounselScreenState extends State<CounselScreen> {
                 : _resumeTitle != null
                     ? '"$_resumeTitle" 사건을 이어서 볼게요. 지금 위치는 "${_stage.label}"이에요.\n'
                         '그 뒤로 생긴 일이나 궁금한 것을 적어 주세요. 저장한 사건 기록도 같이 볼게요.'
-                    : '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.'),
+                    : switch (_stage) {
+                        CaseStage.beforeReport => '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.',
+                        CaseStage.police => '수사를 기다리는 시간이 길죠. 천천히 해도 괜찮아요.\n지금까지 어떻게 진행됐는지 편하게 적어 주세요.',
+                        CaseStage.prosecution => '처분을 기다리거나 결과를 받으셨군요.\n받은 내용이나 궁금한 점을 편하게 적어 주세요.',
+                        CaseStage.trial => '재판이 진행 중이시군요. 천천히 해도 괜찮아요.\n지금 어느 단계인지, 궁금한 점이 무엇인지 편하게 적어 주세요.',
+                        CaseStage.afterVerdict => '판결을 받으셨군요. 수고 많으셨어요.\n판결 내용이나 그 뒤에 궁금한 점을 편하게 적어 주세요.',
+                      }),
         _Step.confirm => '제가 이렇게 이해했어요. 맞는지 봐 주세요.\n맞으면 뒤에서 함께 일하는 팀에 확인을 맡길게요.',
         _Step.working => '잠깐만요. 팀에 확인을 맡겼어요.\n정리되면 바로 말씀드릴게요.',
         _Step.answer => '정리됐어요. 지금 할 일부터 말씀드릴게요.',
