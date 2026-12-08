@@ -129,6 +129,34 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('상담사 질문은 접두어 없이 대화창에 상담사 말로 따로 보인다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final answer = _answer()..['questions'] = ['통지서를 받은 날짜가 언제예요?', '입금 확인증이 있나요?'];
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+            headers: {'content-type': 'application/json'})));
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+    expect(find.text('통지서를 받은 날짜가 언제예요?'), findsNothing); // 답변 전에는 없음
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('통지서를 받은 날짜가 언제예요?'), findsOneWidget);
+    expect(find.text('입금 확인증이 있나요?'), findsOneWidget);
+    expect(find.textContaining('상담사 질문'), findsNothing);
+    // 답변 카드(마지막 안내 문구)보다 아래, 대화창에 나온다
+    expect(tester.getTopLeft(find.text('통지서를 받은 날짜가 언제예요?')).dy,
+        greaterThan(tester.getTopLeft(find.text('절차 정보 안내예요.')).dy));
+  });
+
   testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
