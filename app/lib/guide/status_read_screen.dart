@@ -131,7 +131,9 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
         (_) => FollowupScreen(
             stage: widget.stage, facts: widget.facts, api: widget.api, initial: o));
     if (r != null && mounted) {
-      Navigator.of(context).pop(FollowupResult(r.outcome, r.nextStage, progress: _progress));
+      // 선고 대기 중에는 '판결 이후'로 넘기지 않고 재판 중으로 둔다
+      final stage = _progress?.awaitingVerdict == true ? CaseStage.trial : r.nextStage;
+      Navigator.of(context).pop(FollowupResult(r.outcome, stage, progress: _progress));
     }
   }
 

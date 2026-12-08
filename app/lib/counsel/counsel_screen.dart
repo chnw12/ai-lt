@@ -682,8 +682,17 @@ class _CounselScreenState extends State<CounselScreen> {
   /// 내 사건 조회에서 읽은 재판 진행 상황을 저장된 사건의 단계·타임라인에 반영한다 (저장된 사건이 있을 때만)
   Future<void> _applyProgress(FollowupResult r, CaseProgress pg) async {
     final repo = widget.repo;
+    if (repo == null) return;
     final id = _caseId;
-    if (repo == null || id == null) return;
+    if (id == null) {
+      // 저장된 사건 없이 들어온 상담이면 읽은 진행 상황으로 새 사건을 만든다
+      final newId = await repo.save(CaseBundle(
+        record: CaseRecord(title: '조회한 재판 사건', stage: r.nextStage ?? CaseStage.trial, summary: pg.headline),
+        timeline: [for (final e in pg.events) TimelineEvent(date: e.date, content: e.text, planned: e.planned)],
+      ));
+      if (mounted) setState(() => _caseId = newId);
+      return;
+    }
     final b = await repo.load(id);
     if (b == null) return;
     final have = {for (final t in b.timeline) '${t.date?.toIso8601String()} ${t.content}'};
