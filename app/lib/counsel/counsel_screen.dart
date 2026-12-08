@@ -216,6 +216,7 @@ class _CounselScreenState extends State<CounselScreen> {
       if (!mounted) return;
       setState(() {
         _answer = ans;
+        _barFolded = false; // 새 답변은 펼친 채로
         _answeredNotice = _notice;
         _done = _agents.length;
         _step = _Step.answer;
@@ -244,6 +245,7 @@ class _CounselScreenState extends State<CounselScreen> {
         _resumeTitle = null;
         _caseId = null;
         _step = _Step.start;
+        _barFolded = false;
         _log.clear();
         _typed.clear();
         _pending = '';

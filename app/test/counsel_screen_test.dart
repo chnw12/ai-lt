@@ -95,6 +95,40 @@ void main() {
     expect(find.text('절차 정보 안내예요.'), findsOneWidget);
   });
 
+  testWidgets('답변 뒤에는 아래 입력 영역을 누르거나 끌어서 접고 펼 수 있다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200,
+            headers: {'content-type': 'application/json'})));
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    expect(find.text('▼ 아래로 접기'), findsNothing); // 답변 전에는 손잡이 없음
+    await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('▼ 아래로 접기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('▲ 입력 펼치기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.fling(find.text('▼ 아래로 접기'), const Offset(0, 80), 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.fling(find.text('▲ 입력 펼치기'), const Offset(0, -80), 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
   testWidgets('서버가 바쁘면 안내를 보여주고 다시 맡길 수 있다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
