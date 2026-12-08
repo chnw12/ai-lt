@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import asyncio
 import re
 import time
 from typing import Literal, Protocol
@@ -52,6 +53,7 @@ MAX_ARTICLES = 4
 ARTICLE_CHARS = 320
 MAX_SENTENCES = 8
 MAX_OUT_TOKENS = 700
+REVIEW_BUDGET_SEC = 12.0  # 교차검토는 이 시간 안에 못 끝내면 건너뛴다 (답이 늦어지지 않게)
 
 
 # 검토 AI 에게 받는 모양 (엄격 JSON 스키마)
@@ -355,7 +357,10 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="법제처에서 대조할 조문을 찾지 못해 검토하지 않았어요")
     try:
-        out = await reviewer.review(question, sentences, auths)
+        out = await asyncio.wait_for(reviewer.review(question, sentences, auths), REVIEW_BUDGET_SEC)
+    except asyncio.TimeoutError:
+        return ReviewResult(status="pending", reviewer=reviewer.name,
+                            reason="검토가 오래 걸려 이번에는 건너뛰었어요. 답은 그대로 쓸 수 있어요")
     except ReviewUnavailable as e:
         return ReviewResult(status="pending", reviewer=reviewer.name, reason=str(e))
     except Exception as e:  # 어떤 오류든 답을 막지 않는다
