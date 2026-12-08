@@ -393,6 +393,9 @@ class _CounselScreenState extends State<CounselScreen> {
                     if (_step == _Step.working) PixelPopIn(child: _workingCard()),
                     if (_step == _Step.answer && _answer != null)
                       PixelPopIn(key: _answerKey, child: _answerCard(_answer!)),
+                    // 상담사가 묻는 말은 카드 안에 묻히지 않게 대화창에 상담사 말로 따로 보인다
+                    if (_step == _Step.answer && _answer != null)
+                      for (final q in _answer!.questions) PixelPopIn(child: _Said(q, fromMe: false)),
                   ],
                 ),
               ),
@@ -886,11 +889,6 @@ class _CounselScreenState extends State<CounselScreen> {
           if (a.review != null) ...[
             const SizedBox(height: 8),
             ReviewBox(a.review!),
-          ],
-          if (a.questions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            for (final q in a.questions)
-              Text('상담사 질문: $q', style: const TextStyle(fontSize: 14, height: 1.5)),
           ],
           const SizedBox(height: 10),
           Semantics(
