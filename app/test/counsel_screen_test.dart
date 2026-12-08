@@ -157,6 +157,50 @@ void main() {
         greaterThan(tester.getTopLeft(find.text('절차 정보 안내예요.')).dy));
   });
 
+  testWidgets('다음 말을 보내도 상담사 질문은 대화창에 한 번만 남고 기록으로 보낸다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    const q = '통지서를 받은 날짜가 언제예요?';
+    final sent = <Map<String, dynamic>>[];
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((req) async {
+          sent.add(jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>);
+          final answer = _answer();
+          if (sent.length > 1) answer['questions'] = <String>[];
+          return http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'});
+        }));
+
+    Future<void> say(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> confirm() async {
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await say('35만원 보냈어요 (가상)');
+    await confirm();
+    expect(find.text(q), findsOneWidget);
+
+    await say('어제 받았어요 (가상)');
+    expect(find.text(q), findsOneWidget);
+    expect(tester.getTopLeft(find.text(q)).dy,
+        lessThan(tester.getTopLeft(find.text('어제 받았어요 (가상)').first).dy));
+
+    await confirm();
+    expect(find.text(q), findsOneWidget);
+    expect(jsonEncode(sent.last).split(q).length - 1, 1);
+  });
+
   testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
