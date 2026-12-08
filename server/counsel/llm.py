@@ -55,6 +55,7 @@ class GeminiLLM:
                 break
             except errors.APIError as e:
                 busy = e.code == 429 or (e.code or 0) >= 500
+                print(f"Gemini 오류 {e.code} (시도 {attempt + 1}, 모델 {self._model}): {str(e)[:200]}", flush=True)
                 if not busy:
                     raise
                 if attempt == len(RETRY_WAITS):
