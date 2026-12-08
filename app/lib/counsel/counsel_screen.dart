@@ -134,8 +134,18 @@ class _CounselScreenState extends State<CounselScreen> {
         _Step.answer => '정리됐어요. 지금 할 일부터 말씀드릴게요.',
       };
 
+  CounselAnswer? _keptQuestionsOf; // 질문을 대화 기록에 남긴 답변
+
   void _say(String text) {
     setState(() {
+      // 바로 앞 답변에서 상담사가 물은 말은 사용자가 다음 말을 할 때 대화 기록에 상담사 말로 남긴다
+      final a = _answer;
+      if (a != null && !identical(_keptQuestionsOf, a)) {
+        _keptQuestionsOf = a;
+        for (final q in a.questions) {
+          _log.add(_Msg(false, q));
+        }
+      }
       _log.add(_Msg(true, text));
       _nod++;
     });
