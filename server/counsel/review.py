@@ -99,7 +99,7 @@ checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마�
   outdated: 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름)
   overclaim: 처벌·피해금 회수 같은 결과를 단정·과장
   other: 그 밖에 사실과 다름
-  확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내는 ok.
+  확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
 - fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
 
 
@@ -337,6 +337,18 @@ def _review_input(question: str, sentences: list[str], auths: list[Authority]) -
     return f"사용자 질문: {redact(question)[0][:200]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"
 
 
+_NOT_CLAIM = re.compile(r"(일정|기록|날짜|대화 내용).*(확인|정리|보관)|기다리|군요$|셨죠$")
+_LATIN_WORD = re.compile(r"[A-Za-z]{4,}")
+
+
+def is_legal_claim(sentence: str) -> bool:
+    """법적 주장이 아닌 문장(일정 확인·기록 정리 같은 할 일, 공감·기다리라는 말)은 교차검토에서 뺀다."""
+    t = sentence.strip().rstrip(".! ")
+    if t.endswith("기"):  # "…확인하기", "…정리해두기" 같은 할 일 한 줄
+        return False
+    return not _NOT_CLAIM.search(t)
+
+
 def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
     titles = [_norm(a.title) for a in auths]
 
@@ -351,6 +363,7 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
     """검토 AI 를 부르고, 받은 지적을 서버가 다시 대조한다. 절대 예외를 밖으로 던지지 않는다."""
     if isinstance(reviewer, NoReviewer) or reviewer is None:
         return ReviewResult(status="off")
+    sentences = [x for x in sentences if is_legal_claim(x)]
     if not sentences:
         return ReviewResult(status="passed", reviewer=reviewer.name)
     if not auths:  # 대조할 조문이 없으면 "문제 없음"이라고 할 수 없다
@@ -376,6 +389,8 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         art = by_id.get(it.article_id.strip()) if it.article_id else None
         grounded = art is not None or (not it.article_id.strip() and it.error_type in _NO_ARTICLE_OK)
         fix = _strip_unknown_refs(redact(it.fix)[0].strip(), auths)
+        if _LATIN_WORD.search(fix):  # 엉뚱한 외국어·시스템 이름이 섞인 고친 문장은 버린다
+            fix = ""
         notes.append(ReviewNote(
             sentence=sentences[it.n - 1],
             error_type=it.error_type,
