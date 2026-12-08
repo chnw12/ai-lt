@@ -110,7 +110,7 @@ class _CounselScreenState extends State<CounselScreen> {
         CaseStage.police => '경찰 수사 중이시군요.\n어떤 사건이고, 지금까지 무엇을 하셨는지 적어 주세요.',
         CaseStage.prosecution => '검찰 처분 단계까지 오셨군요.\n어떤 사건이고, 어떤 처분이나 연락을 받으셨는지 적어 주세요.',
         CaseStage.trial => '재판까지 오느라 애쓰셨어요.\n어떤 사건이고, 지금까지 무엇을 하셨는지 적어 주세요.',
-        CaseStage.afterVerdict => '어떤 결과가 나왔는지 편하게 적어 주세요.',
+        CaseStage.afterVerdict => '어떤 판결 결과가 나왔나요?\n받으신 내용을 적어 주세요.',
       };
 
   String get _counselorLine => switch (_step) {
