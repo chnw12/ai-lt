@@ -9,6 +9,7 @@ import '../counsel/redactor.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../ui/pixel.dart';
+import 'case_progress.dart';
 import 'followup_screen.dart';
 import 'guide_api.dart';
 import 'status_web_screen.dart';
@@ -68,6 +69,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
   final _scroll = ScrollController();
   StatusRead? _res;
   List<(String, String)> _rows = const [];
+  CaseProgress? _progress;
   String? _error;
   bool _loading = false;
 
@@ -105,6 +107,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
         setState(() {
           _res = r;
           _rows = tableDates(masked);
+          _progress = r.outcome == null ? null : readProgress(r.outcome!, _rows);
         });
         // 결과가 화면 아래에 생기므로 보이게 내려 준다
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -118,12 +121,18 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     }
   }
 
+  /// 읽은 진행 상황을 사건에 저장하고 그 지점에서 상담을 이어간다
+  void _continueCounsel(Outcome o) =>
+      Navigator.of(context).pop(FollowupResult(o, CaseStage.trial, progress: _progress));
+
   Future<void> _openFollowup(Outcome o) async {
     final r = await pxPush<FollowupResult>(
         context,
         (_) => FollowupScreen(
             stage: widget.stage, facts: widget.facts, api: widget.api, initial: o));
-    if (r != null && mounted) Navigator.of(context).pop(r);
+    if (r != null && mounted) {
+      Navigator.of(context).pop(FollowupResult(r.outcome, r.nextStage, progress: _progress));
+    }
   }
 
   @override
@@ -192,7 +201,19 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('받은 결과 직접 고르기')),
       ];
     }
+    final pg = _progress;
     return [
+      if (pg != null) ...[
+        _box('지금 진행 상황', [
+          Text(pg.headline, style: const TextStyle(fontFamily: Px.title, fontSize: 19, height: 1.4)),
+          const SizedBox(height: 4),
+          Text(pg.detail, style: const TextStyle(fontSize: 14, height: 1.6)),
+          const SizedBox(height: 6),
+          const Text('날짜는 화면에 적힌 그대로예요. 이 진행 상황은 내 사건에 저장할 수 있어요.',
+              style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+        ]),
+        const SizedBox(height: 10),
+      ],
       _box('읽은 결과', [
         Align(alignment: Alignment.centerLeft, child: PixelTag(o.label, size: 18)),
         const SizedBox(height: 6),
@@ -215,14 +236,32 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
       Text(r.method == 'ai' ? 'AI 가 읽었어요. 맞는지 꼭 확인해 주세요.' : '글에서 낱말로 찾았어요. 맞는지 확인해 주세요.',
           style: const TextStyle(fontSize: 12, color: Px.sub)),
       const SizedBox(height: 10),
-      PixelButton(
-        onTap: () => _openFollowup(o),
-        color: Px.blue,
-        minHeight: 52,
-        alignment: Alignment.center,
-        child: Text('"${o.label}" 할 일 보기 ›',
-            style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-      ),
+      if (pg != null) ...[
+        PixelButton(
+          onTap: () => _continueCounsel(o),
+          color: Px.blue,
+          minHeight: 52,
+          alignment: Alignment.center,
+          child: const Text('이 진행 상황 저장하고 상담하기 ›',
+              style: TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
+        ),
+        const SizedBox(height: 8),
+        PixelButton(
+          onTap: () => _openFollowup(pg.awaitingVerdict ? Outcome.verdict : o),
+          minHeight: 48,
+          alignment: Alignment.center,
+          child: Text(pg.awaitingVerdict ? '선고가 나면 할 일 보기 ›' : '"${o.label}" 할 일 보기 ›',
+              style: const TextStyle(fontFamily: Px.title, fontSize: 16)),
+        ),
+      ] else
+        PixelButton(
+          onTap: () => _openFollowup(o),
+          color: Px.blue,
+          minHeight: 52,
+          alignment: Alignment.center,
+          child: Text('"${o.label}" 할 일 보기 ›',
+              style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
+        ),
       TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('틀렸어요, 직접 고를게요')),
     ];
   }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
+import '../guide/case_progress.dart';
 import '../guide/followup_screen.dart';
 import '../guide/fraud_type_picker.dart';
 import '../guide/help_agencies.dart';
@@ -668,12 +669,34 @@ class _CounselScreenState extends State<CounselScreen> {
     final r = await pxPush<FollowupResult>(
         context, (_) => FollowupScreen(stage: _stage, facts: facts));
     if (r == null || !mounted) return;
-    _say('${r.outcome.label}을(를) 받았어요');
+    final pg = r.progress;
+    _say(pg != null ? '조회해 보니 ${pg.headline}. ${pg.detail.replaceAll('\n', ' ')}' : '${r.outcome.label}을(를) 받았어요');
+    if (pg != null) await _applyProgress(r, pg);
     setState(() {
       if (r.nextStage != null) _stage = r.nextStage!;
       _notice = false;
       _step = _Step.story;
     });
+  }
+
+  /// 내 사건 조회에서 읽은 재판 진행 상황을 저장된 사건의 단계·타임라인에 반영한다 (저장된 사건이 있을 때만)
+  Future<void> _applyProgress(FollowupResult r, CaseProgress pg) async {
+    final repo = widget.repo;
+    final id = _caseId;
+    if (repo == null || id == null) return;
+    final b = await repo.load(id);
+    if (b == null) return;
+    final have = {for (final t in b.timeline) '${t.date?.toIso8601String()} ${t.content}'};
+    final extra = [
+      for (final e in pg.events)
+        if (!have.contains('${e.date?.toIso8601String()} ${e.text}'))
+          TimelineEvent(date: e.date, content: e.text, planned: e.planned),
+    ];
+    await repo.save(CaseBundle(
+      record: b.record.copyWith(stage: r.nextStage ?? b.record.stage),
+      timeline: [...b.timeline, ...extra],
+      evidence: b.evidence,
+    ));
   }
 
   /// 5주차: 한 장 요약 + PDF
