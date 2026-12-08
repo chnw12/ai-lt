@@ -58,6 +58,7 @@ class _CounselScreenState extends State<CounselScreen> {
   final _scroll = ScrollController();
 
   late bool _textOnly = widget.startTextOnly;
+  bool _barFolded = false; // 답변을 볼 때 아래 입력 영역을 접어 둠
   _Step _step = _Step.start;
   CaseStage _stage = CaseStage.beforeReport;
   bool _notice = false;
@@ -390,12 +391,33 @@ class _CounselScreenState extends State<CounselScreen> {
                   ],
                 ),
               ),
-              _bottomBar(),
+              if (_canFold) _foldHandle(),
+              if (!(_canFold && _barFolded)) _bottomBar(),
             ]),
           ),
         ),
         const Positioned(left: 12, top: -16, child: PixelTag('상담사')),
       ]);
+
+  // 답변이 나온 뒤에만 아래 영역을 접을 수 있다 (손잡이를 누르거나 아래로 끌기, 위로 끌면 펼침)
+  bool get _canFold => _answer != null && (_step == _Step.answer || _step == _Step.story);
+
+  Widget _foldHandle() => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _barFolded = !_barFolded),
+        onVerticalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v > 100) setState(() => _barFolded = true);
+          if (v < -100) setState(() => _barFolded = false);
+        },
+        child: Container(
+          height: 34,
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Px.ink, width: 3))),
+          alignment: Alignment.center,
+          child: Text(_barFolded ? '▲ 입력 펼치기' : '▼ 아래로 접기',
+              style: const TextStyle(fontFamily: Px.title, fontSize: 14, color: Px.sub)),
+        ),
+      );
 
   Widget _bottomBar() {
     final choices = <Widget>[];
