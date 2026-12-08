@@ -252,6 +252,32 @@ class _CounselScreenState extends State<CounselScreen> {
         _fraudType = null;
       });
 
+  // 폰 뒤로가기·위쪽 '◀ 뒤로': 상담 안에서 한 단계씩 뒤로. 맨 처음 화면에서만 나간다.
+  void _goBack() {
+    switch (_step) {
+      case _Step.start:
+        Navigator.of(context).maybePop();
+      case _Step.working:
+        break; // 확인 맡기는 중에는 그대로
+      case _Step.confirm:
+        setState(() {
+          _input.text = _pending;
+          _pending = '';
+          _step = _Step.story;
+        });
+      case _Step.answer:
+        setState(() => _step = _Step.story);
+      case _Step.story:
+        if (_notice) {
+          setState(() => _notice = false);
+        } else {
+          _restart();
+        }
+      case _Step.pickStage:
+        setState(() => _step = _Step.start);
+    }
+  }
+
   Future<void> _pickType() async {
     final k = await showFraudTypePicker(context, current: _fraudType);
     if (k == null || !mounted) return;
@@ -264,7 +290,12 @@ class _CounselScreenState extends State<CounselScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _step == _Step.start,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBack();
+      },
+      child: Scaffold(
       backgroundColor: _textOnly ? Px.paper : Px.ink,
       body: SafeArea(
         child: LayoutBuilder(builder: (context, c) {
@@ -299,6 +330,7 @@ class _CounselScreenState extends State<CounselScreen> {
           ]);
         }),
       ),
+      ),
     );
   }
 
@@ -307,7 +339,7 @@ class _CounselScreenState extends State<CounselScreen> {
         decoration: pxBox(shadow: 3),
         child: Row(children: [
           TextButton(
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: _goBack,
             style: TextButton.styleFrom(foregroundColor: Px.ink, minimumSize: const Size(44, 44)),
             child: const Text('◀ 뒤로', style: TextStyle(fontFamily: Px.title, fontSize: 18)),
           ),
