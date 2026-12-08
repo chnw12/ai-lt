@@ -66,6 +66,9 @@ class _CounselScreenState extends State<CounselScreen> {
   CaseStage _stage = CaseStage.beforeReport;
   bool _notice = false;
   final List<_Msg> _log = [];
+  // 내가 보낸 말(_log 번호) → 그 말에 대해 받은 상담 답변. 말풍선을 누르면 그 답변을 다시 보여준다.
+  final Map<int, CounselAnswer> _answerFor = {};
+  int _answeredUpTo = 0;
   String _pending = ''; // 확인 맡길 원문 (기기 안에만)
   RedactResult? _preview;
   CounselAnswer? _answer;
@@ -231,6 +234,10 @@ class _CounselScreenState extends State<CounselScreen> {
       final ans = await _api.ask(await _buildRequest(masked));
       if (!mounted) return;
       setState(() {
+        for (var i = _answeredUpTo; i < _log.length; i++) {
+          if (_log[i].fromMe) _answerFor[i] = ans;
+        }
+        _answeredUpTo = _log.length;
         _answer = ans;
         _barFolded = false; // 새 답변은 펼친 채로
         _answeredNotice = _notice;
@@ -263,6 +270,8 @@ class _CounselScreenState extends State<CounselScreen> {
         _step = _Step.start;
         _barFolded = false;
         _log.clear();
+        _answerFor.clear();
+        _answeredUpTo = 0;
         _typed.clear();
         _pending = '';
         _answer = null;
@@ -397,7 +406,19 @@ class _CounselScreenState extends State<CounselScreen> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
                   children: [
-                    for (final m in _log) _Said(m.text, fromMe: m.fromMe),
+                    for (var i = 0; i < _log.length; i++)
+                      if (_log[i].fromMe && _answerFor[i] != null && !identical(_answerFor[i], _answer))
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _showPastAnswer(_answerFor[i]!),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                            _Said(_log[i].text, fromMe: true),
+                            const Text('눌러서 이 말의 답변 다시 보기',
+                                style: TextStyle(fontSize: 11, color: Px.sub)),
+                          ]),
+                        )
+                      else
+                        _Said(_log[i].text, fromMe: _log[i].fromMe),
                     PixelPopIn(
                       key: ValueKey('line-$_step-$_notice-${_answer != null}'),
                       child: _Said(_counselorLine, fromMe: false),
@@ -778,6 +799,28 @@ class _CounselScreenState extends State<CounselScreen> {
     } else {
       pxPush(context, (_) => CaseInputScreen(repo: widget.repo!));
     }
+  }
+
+  /// 지난 말풍선을 눌렀을 때: 그 말에 받았던 상담 답변을 아래 창으로 다시 보여준다
+  void _showPastAnswer(CounselAnswer a) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Px.paper,
+      shape: const RoundedRectangleBorder(),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('이전 답변', style: TextStyle(fontFamily: Px.title, fontSize: 20)),
+              _answerCard(a),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _answerCard(CounselAnswer a) => Padding(
