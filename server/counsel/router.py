@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from .law_source import LawSource
+from .meaningless import ASK_MORE, is_meaningless
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import run_counsel
 from .review import NoReviewer, Reviewer
@@ -33,6 +34,8 @@ async def counsel(
     laws: LawSource = Depends(get_law_source),
     reviewer: Reviewer | NoReviewer = Depends(get_reviewer),
 ) -> CounselResponse:
+    if is_meaningless(req.message):  # AI 를 부르기 전에 거른다 (한도도 아낌)
+        raise HTTPException(status_code=422, detail=ASK_MORE)
     try:
         return await run_counsel(req, llm, laws, reviewer)
     except LLMBusy:

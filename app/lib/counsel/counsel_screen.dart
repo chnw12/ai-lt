@@ -20,6 +20,7 @@ import '../ui/dot_scenes.dart';
 import '../ui/open_link.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
+import 'meaningless.dart';
 import 'redactor.dart';
 import 'review_box.dart';
 
@@ -69,6 +70,7 @@ class _CounselScreenState extends State<CounselScreen> {
   // 내가 보낸 말(_log 번호) → 그 말에 대해 받은 상담 답변. 말풍선을 누르면 그 답변을 다시 보여준다.
   final Map<int, CounselAnswer> _answerFor = {};
   int _answeredUpTo = 0;
+  bool _nudge = false; // 뜻 없는 입력이라 상담사가 되물음
   String _pending = ''; // 확인 맡길 원문 (기기 안에만)
   RedactResult? _preview;
   CounselAnswer? _answer;
@@ -124,7 +126,9 @@ class _CounselScreenState extends State<CounselScreen> {
         _Step.start => '안녕하세요. 오늘 상담을 맡은 상담사예요.\n'
             '법률 자문이 아니라, 지금 할 수 있는 절차를 같이 정리해 드려요.\n지금 어떤 상황이세요?',
         _Step.pickStage => '중간부터 오셔도 괜찮아요. 거기서부터 이어서 도와드릴게요.\n지금 어디까지 와 있나요?',
-        _Step.story => _notice
+        _Step.story => _nudge
+            ? askMoreLine
+            : _notice
             ? '통지서가 왔군요. 적힌 문구를 그대로 적어 주세요.'
             : (_answer != null
                 // 답변에서 상담사가 물은 말이 있으면 그 질문을 그대로 보여준다 (이미 대화 기록에 남겼으면 일반 문구)
@@ -172,6 +176,14 @@ class _CounselScreenState extends State<CounselScreen> {
     final t = _input.text.trim();
     if (t.isEmpty) return;
     _input.clear();
+    if (isMeaningless(t)) {
+      // 사건과 상관없는 말은 AI 에 보내지 않고 상담사가 되묻는다
+      _say(t);
+      setState(() => _nudge = true);
+      _scrollToEnd();
+      return;
+    }
+    _nudge = false;
     _say(t);
     _typed.add(t);
     _pending = _pending.isEmpty ? t : '$_pending\n$t';
@@ -423,7 +435,7 @@ class _CounselScreenState extends State<CounselScreen> {
                       else
                         _Said(_log[i].text, fromMe: _log[i].fromMe),
                     PixelPopIn(
-                      key: ValueKey('line-$_step-$_notice-${_answer != null}'),
+                      key: ValueKey('line-$_step-$_notice-${_answer != null}-$_nudge'),
                       child: _Said(_counselorLine, fromMe: false),
                     ),
                     if (_step == _Step.confirm) PixelPopIn(child: _memoCard()),
