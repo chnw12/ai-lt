@@ -41,6 +41,7 @@ String clearerQuote(Outcome o, String quote, List<(String, String)> rows) {
   final words = RegExp(switch (o) {
     Outcome.indicted => '기소|공소|공판|선고기일|재판',
     Outcome.verdict => '선고|판결|종국',
+    Outcome.enforcement => '집행',
     Outcome.policeNoReferral => '불송치',
     Outcome.policeSuspended => '수사중지|수사 중지',
     Outcome.policeReferred => '송치',

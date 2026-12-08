@@ -10,6 +10,7 @@ import '../docs/doc_templates.dart';
 import '../guide/case_progress.dart';
 import '../guide/followup_screen.dart';
 import '../guide/fraud_type_picker.dart';
+import '../guide/guide_api.dart';
 import '../guide/help_agencies.dart';
 import '../guide/status_read_screen.dart';
 import '../screens/case_input_screen.dart';
@@ -493,6 +494,9 @@ class _CounselScreenState extends State<CounselScreen> {
                   })),
         ]);
       case _Step.answer:
+        if (_stage == CaseStage.trial || _stage == CaseStage.afterVerdict) {
+          choices.add(_choice('상대가 돈을 안 줄 때 (강제집행 안내)', onTap: _openEnforcement));
+        }
         choices.addAll([
           _choice('결과나 통지서를 받았어요', primary: true, onTap: _openFollowup),
           _choice('통지서 문구 그대로 적기', onTap: () {
@@ -676,6 +680,14 @@ class _CounselScreenState extends State<CounselScreen> {
     final r = await pxPush<FollowupResult>(
         context, (_) => FollowupScreen(stage: _stage, facts: facts));
     await _handleFollowupResult(r);
+  }
+
+  /// 판결·배상명령 뒤에도 돈을 안 줄 때: 강제집행 절차 안내(조문 근거)를 바로 연다.
+  Future<void> _openEnforcement() async {
+    final facts = await _facts();
+    if (!mounted) return;
+    await pxPush<FollowupResult>(
+        context, (_) => FollowupScreen(stage: _stage, facts: facts, initial: Outcome.enforcement));
   }
 
   /// 내 사건 조회를 바로 연다. 읽은 진행 상황은 상담에 이어 사건에 저장된다.

@@ -93,7 +93,7 @@ class StatusPick(BaseModel):
 PICK_SYSTEM = (
     "너는 사기 피해자용 절차 안내 앱의 '사건 조회 화면 읽기' 담당이다. 사용자가 경찰·검찰(공소청)·법원 사건 조회 화면이나 "
     "통지 문자를 붙여 넣었다. 지금 사건이 아래 중 어느 결과에 해당하는지 하나만 고른다.\n"
-    + "\n".join(f"- {k}: {v.label}" for k, v in OUTCOMES.items())
+    + "\n".join(f"- {k}: {v.label}" for k, v in OUTCOMES.items() if k != "enforcement")
     + "\n- unknown: 위 어느 것인지 글만으로 확실하지 않음\n"
     "quote 에는 판단 근거가 된 글을 입력에서 한 글자도 바꾸지 말고 그대로 짧게 옮긴다. 추측하지 말고 확실하지 않으면 unknown."
 )

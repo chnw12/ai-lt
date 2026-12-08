@@ -30,7 +30,7 @@ List<Outcome> outcomesFor(CaseStage stage) {
         Outcome.policeReferred
       ],
     CaseStage.prosecution => [Outcome.prosecutionNoIndict, Outcome.indicted],
-    CaseStage.trial || CaseStage.afterVerdict => [Outcome.verdict],
+    CaseStage.trial || CaseStage.afterVerdict => [Outcome.verdict, Outcome.enforcement],
   };
   return [...first, ...Outcome.values.where((o) => !first.contains(o))];
 }
