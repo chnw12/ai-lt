@@ -144,18 +144,68 @@ void main() {
     expect(find.text('쓰던 글'), findsOneWidget);
   });
 
-  testWidgets('애니메이션을 켠 채로도 상담실이 그려지고 처음부터 누르면 시작으로', (tester) async {
+  testWidgets('애니메이션을 켠 채로도 상담실이 그려지고 홈을 누르면 첫 화면으로', (tester) async {
+    final screen = CounselScreen(
+        api: CounselApi(
+            client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'));
     await tester.pumpWidget(MaterialApp(
-        home: CounselScreen(
-            api: CounselApi(
-                client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'))));
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen)),
+                child: const Text('첫 화면')))));
+    await tester.tap(find.text('첫 화면'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 2)); // 숨쉬기·김·구름이 돌아도 오류 없음
     expect(find.bySemanticsLabel('책상 너머에서 이야기를 듣는 상담사'), findsOneWidget);
+    expect(find.text('◀ 뒤로'), findsOneWidget);
+    expect(find.text('글로만 보기'), findsOneWidget);
+    expect(find.text('처음부터'), findsNothing);
     await tester.tap(find.text('방금 피해를 알았어요'));
     await tester.pump(const Duration(milliseconds: 400)); // 끄덕이는 중
-    await tester.tap(find.text('처음부터'));
+    await tester.tap(find.text('홈'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(find.text('첫 화면'), findsOneWidget);
+    expect(find.byType(CounselScreen), findsNothing);
+  });
+
+  testWidgets('폰 뒤로가기는 한 단계씩 뒤로, 맨 처음 화면에서만 나간다', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => CounselScreen(
+                        startTextOnly: true,
+                        api: CounselApi(
+                            client: MockClient((_) async => http.Response('', 500)),
+                            baseUrl: 'https://t')))),
+                child: const Text('첫 화면')))));
+    await tester.tap(find.text('첫 화면'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('재판 중'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '쓰던 글 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+
+    // 확인 화면 → 이야기 화면 (적은 글은 입력칸에 다시)
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('말하기'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '쓰던 글 (가상)');
+
+    // 이야기 화면 → 처음 화면
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(find.text('이미 신고·재판이 진행 중이에요'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox()); // 화면을 치워서 반복 애니메이션 정리
+
+    // 처음 화면 → 상담에서 나감
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('첫 화면'), findsOneWidget);
+    expect(find.byType(CounselScreen), findsNothing);
   });
 }
