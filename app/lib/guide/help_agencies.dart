@@ -2,7 +2,6 @@
 // 번호는 2026-12 기준. 바뀔 수 있으니 발표 전에 한 번 더 확인할 것.
 // 이 파일을 빼려면: 이 파일과 HelpAgencies 를 쓰는 줄(상담 답변·후속 안내·홈)만 지우면 된다.
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/models.dart';
 import '../ui/open_link.dart';
