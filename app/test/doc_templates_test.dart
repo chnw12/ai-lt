@@ -34,6 +34,13 @@ void main() {
     expect(blank.any((t) => t.contains('내 이름')), isTrue);
   });
 
+  test('배상명령: 법 제26조 필수 항목이 모두 있다', () {
+    final text = draftPlainText(DocKind.restitution, buildDraft(DocKind.restitution, facts, {}));
+    for (final w in ['사건번호·사건명', '법원:', '신청인(피해자)', '피고인:', '배상의 대상과 내용', '청구 금액', '서명 또는 날인']) {
+      expect(text, contains(w));
+    }
+  });
+
   test('탄원서: 답 안 한 질문은 빈칸으로 남는다', () {
     final text = draftPlainText(DocKind.plea, buildDraft(DocKind.plea, facts, {}));
     expect(text, startsWith('탄 원 서'));

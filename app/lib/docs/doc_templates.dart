@@ -162,14 +162,30 @@ String? _agreeText(String? a) => switch (a) {
 /// 답변(answers: 질문 id → 고른 값 목록)으로 초안 문단을 만든다.
 List<DocPara> buildDraft(DocKind k, DocFacts f, Map<String, List<String>> answers) {
   final one = (String id) => (answers[id] ?? const []).firstOrNull;
-  final head = <DocPara>[
+  // 배상명령 신청서는 소송촉진법 제26조 기재사항 순서를 따른다.
+  const restitutionHead = <DocPara>[
+    DocPara([Seg('사건번호·사건명: '), Seg('[사건번호 · 사건명 · 직접 채움]', SegKind.blank)]),
+    DocPara([Seg('법원: '), Seg('[사건이 진행 중인 법원 · 직접 채움]', SegKind.blank)]),
+    DocPara([
+      Seg('신청인(피해자): '),
+      Seg('[내 이름 · 직접 채움]', SegKind.blank),
+      Seg('\n주소: '),
+      Seg('[내 주소 · 직접 채움]', SegKind.blank),
+    ]),
+    DocPara([
+      Seg('피고인: '),
+      Seg('[이름 · 직접 채움]', SegKind.blank),
+      Seg('\n주소: '),
+      Seg('[피고인 주소 · 직접 채움]', SegKind.blank),
+    ]),
+  ];
+  final head = k == DocKind.restitution ? restitutionHead : <DocPara>[
     const DocPara([Seg('사건번호: '), Seg('[사건번호 · 직접 채움]', SegKind.blank)]),
     if (k != DocKind.statement)
       const DocPara([Seg('피고인(상대방): '), Seg('[이름 · 직접 채움]', SegKind.blank)]),
     DocPara([
       Seg(switch (k) {
         DocKind.plea => '탄원인(피해자): ',
-        DocKind.restitution => '신청인(피해자): ',
         _ => '고소인(피해자): ',
       }),
       const Seg('[내 이름 · 직접 채움]', SegKind.blank),
@@ -197,11 +213,15 @@ List<DocPara> buildDraft(DocKind k, DocFacts f, Map<String, List<String>> answer
       ],
     DocKind.restitution => [
         DocPara([
-          const Seg('신청 취지: 피고인은 신청인에게 '),
+          const Seg('배상의 대상과 내용: 피고인의 범죄로 입은 피해 '),
+          Seg('[피해 내용 · 사기로 보낸 돈 등 적어 주세요]', SegKind.blank),
+        ]),
+        DocPara([
+          const Seg('청구 금액: '),
           f.amount == null || one('amount') == '다른 비용도 있어요'
               ? const Seg('[청구할 금액]', SegKind.blank)
               : Seg(won(f.amount!), SegKind.chat),
-          const Seg('을 지급하라는 배상명령을 구합니다.'),
+          const Seg(' (피고인은 신청인에게 위 금액을 지급하라는 배상명령을 구합니다.)'),
         ]),
         const DocPara([Seg('신청 이유')]),
         story,
@@ -209,7 +229,7 @@ List<DocPara> buildDraft(DocKind k, DocFacts f, Map<String, List<String>> answer
             ? const DocPara([Seg('[변제·합의 여부를 적어 주세요]', SegKind.blank)])
             : DocPara([Seg(agree, SegKind.chat)]),
         DocPara([
-          const Seg('첨부 자료: '),
+          const Seg('첨부 자료(증거서류): '),
           if (have.isNotEmpty) Seg(have.join(', '), SegKind.chat),
           for (final m in missing) ...[const Seg(', '), Seg('[$m · 아직 없음]', SegKind.blank)],
           if (have.isEmpty && missing.isEmpty) const Seg('[첨부할 자료]', SegKind.blank),
@@ -245,7 +265,9 @@ List<DocPara> buildDraft(DocKind k, DocFacts f, Map<String, List<String>> answer
     ], right: true),
     DocPara([Seg('작성자 '), Seg('[내 이름]', SegKind.blank), Seg(' (서명)')], right: true),
   ];
-  return [...head, ...body, ...end];
+  const restitutionSign =
+      DocPara([Seg('신청인 '), Seg('[내 이름]', SegKind.blank), Seg(' (서명 또는 날인)')], right: true);
+  return [...head, ...body, ...(k == DocKind.restitution ? [end.first, restitutionSign] : end)];
 }
 
 String draftPlainText(DocKind k, List<DocPara> paras) =>
