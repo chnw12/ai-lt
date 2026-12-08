@@ -66,8 +66,9 @@ void main() {
     expect(sent!['stage'], 'trial');
     expect(sent!['case_summary'], '입금 후 연락 두절');
 
-    // "처음부터": 불러온 사건과 분리 → 새 이야기에는 이전 사건 기록이 안 붙는다
-    await tester.tap(find.text('처음부터'));
+    // 새로 연 상담: 불러온 사건과 분리 → 새 이야기에는 이전 사건 기록이 안 붙는다
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_app(CounselScreen(api: api, repo: repo)));
     await tester.pumpAndSettle();
     expect(find.textContaining('안녕하세요. 오늘 상담을 맡은 상담사예요'), findsOneWidget);
     await tester.tap(find.text('방금 피해를 알았어요'));

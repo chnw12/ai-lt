@@ -22,7 +22,7 @@ class LLMBusy(RuntimeError):
     """AI 사용량 한도(429)나 일시 과부하(5xx). 잠시 뒤 다시 하면 되는 오류."""
 
 
-RETRY_WAITS = (2.0, 6.0)  # 두 번까지 다시 시도
+RETRY_WAITS = (2.0, 2.0, 4.0)  # 세 번까지 다시 시도 (앞 두 번은 주 모델, 그 뒤는 대체 모델)
 
 
 class StructuredLLM(Protocol):
@@ -37,6 +37,8 @@ class GeminiLLM:
 
         self._client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
         self._model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        # 주 모델이 몰려서(503) 계속 안 되면 쓰는 대체 모델. 끄려면 GEMINI_FALLBACK_MODEL= (빈 값)
+        self._fallback = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash")
 
     async def ask(self, system: str, user: str, schema: type[T], max_tokens: int = 4000) -> T:
         from google.genai import errors, types
@@ -49,12 +51,14 @@ class GeminiLLM:
         )
         for attempt in range(len(RETRY_WAITS) + 1):
             try:
+                model = self._fallback if (attempt >= 2 and self._fallback) else self._model
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model, contents=user, config=config
+                    model=model, contents=user, config=config
                 )
                 break
             except errors.APIError as e:
                 busy = e.code == 429 or (e.code or 0) >= 500
+                print(f"Gemini 오류 {e.code} (시도 {attempt + 1}, 모델 {model}): {str(e)[:200]}", flush=True)
                 if not busy:
                     raise
                 if attempt == len(RETRY_WAITS):

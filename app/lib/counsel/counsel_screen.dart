@@ -2,19 +2,22 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
+import '../guide/case_progress.dart';
 import '../guide/followup_screen.dart';
 import '../guide/fraud_type_picker.dart';
+import '../guide/guide_api.dart';
 import '../guide/help_agencies.dart';
+import '../guide/status_read_screen.dart';
 import '../screens/case_input_screen.dart';
 import '../screens/case_record_screen.dart';
 import '../screens/doc_draft_screen.dart';
 import '../summary/summary_screen.dart';
 import '../ui/dot_scenes.dart';
+import '../ui/open_link.dart';
 import '../ui/pixel.dart';
 import 'counsel_api.dart';
 import 'redactor.dart';
@@ -58,10 +61,14 @@ class _CounselScreenState extends State<CounselScreen> {
   final _scroll = ScrollController();
 
   late bool _textOnly = widget.startTextOnly;
+  bool _barFolded = false; // 답변을 볼 때 아래 입력 영역을 접어 둠
   _Step _step = _Step.start;
   CaseStage _stage = CaseStage.beforeReport;
   bool _notice = false;
   final List<_Msg> _log = [];
+  // 내가 보낸 말(_log 번호) → 그 말에 대해 받은 상담 답변. 말풍선을 누르면 그 답변을 다시 보여준다.
+  final Map<int, CounselAnswer> _answerFor = {};
+  int _answeredUpTo = 0;
   String _pending = ''; // 확인 맡길 원문 (기기 안에만)
   RedactResult? _preview;
   CounselAnswer? _answer;
@@ -104,6 +111,15 @@ class _CounselScreenState extends State<CounselScreen> {
     super.dispose();
   }
 
+  /// 처음 이야기를 청하는 말. 고른 단계에 맞춘다 ("많이 놀라셨죠"는 방금 알게 된 경우에만)
+  String get _firstStoryLine => switch (_stage) {
+        CaseStage.beforeReport => '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.',
+        CaseStage.police => '경찰 수사 중이시군요.\n어떤 사건이고, 지금까지 무엇을 하셨는지 적어 주세요.',
+        CaseStage.prosecution => '검찰 처분 단계까지 오셨군요.\n어떤 사건이고, 어떤 처분이나 연락을 받으셨는지 적어 주세요.',
+        CaseStage.trial => '재판까지 오느라 애쓰셨어요.\n어떤 사건이고, 지금까지 무엇을 하셨는지 적어 주세요.',
+        CaseStage.afterVerdict => '어떤 판결 결과가 나왔나요?\n받으신 내용을 적어 주세요.',
+      };
+
   String get _counselorLine => switch (_step) {
         _Step.start => '안녕하세요. 오늘 상담을 맡은 상담사예요.\n'
             '법률 자문이 아니라, 지금 할 수 있는 절차를 같이 정리해 드려요.\n지금 어떤 상황이세요?',
@@ -111,18 +127,31 @@ class _CounselScreenState extends State<CounselScreen> {
         _Step.story => _notice
             ? '통지서가 왔군요. 적힌 문구를 그대로 적어 주세요.'
             : (_answer != null
-                ? '더 궁금한 게 있으면 적어 주세요.'
+                // 답변에서 상담사가 물은 말이 있으면 그 질문을 그대로 보여준다 (이미 대화 기록에 남겼으면 일반 문구)
+                ? (_answer!.questions.isNotEmpty && !identical(_keptQuestionsOf, _answer)
+                    ? _answer!.questions.join('\n')
+                    : '더 궁금한 게 있으면 적어 주세요.')
                 : _resumeTitle != null
                     ? '"$_resumeTitle" 사건을 이어서 볼게요. 지금 위치는 "${_stage.label}"이에요.\n'
                         '그 뒤로 생긴 일이나 궁금한 것을 적어 주세요. 저장한 사건 기록도 같이 볼게요.'
-                    : '많이 놀라셨죠. 천천히 해도 괜찮아요.\n어떤 일이 있었는지 편하게 적어 주세요.'),
+                    : _firstStoryLine),
         _Step.confirm => '제가 이렇게 이해했어요. 맞는지 봐 주세요.\n맞으면 뒤에서 함께 일하는 팀에 확인을 맡길게요.',
         _Step.working => '잠깐만요. 팀에 확인을 맡겼어요.\n정리되면 바로 말씀드릴게요.',
         _Step.answer => '정리됐어요. 지금 할 일부터 말씀드릴게요.',
       };
 
+  CounselAnswer? _keptQuestionsOf; // 질문을 대화 기록에 남긴 답변
+
   void _say(String text) {
     setState(() {
+      // 바로 앞 답변에서 상담사가 물은 말은 사용자가 다음 말을 할 때 대화 기록에 상담사 말로 남긴다
+      final a = _answer;
+      if (a != null && !identical(_keptQuestionsOf, a)) {
+        _keptQuestionsOf = a;
+        for (final q in a.questions) {
+          _log.add(_Msg(false, q));
+        }
+      }
       _log.add(_Msg(true, text));
       _nod++;
     });
@@ -205,7 +234,12 @@ class _CounselScreenState extends State<CounselScreen> {
       final ans = await _api.ask(await _buildRequest(masked));
       if (!mounted) return;
       setState(() {
+        for (var i = _answeredUpTo; i < _log.length; i++) {
+          if (_log[i].fromMe) _answerFor[i] = ans;
+        }
+        _answeredUpTo = _log.length;
         _answer = ans;
+        _barFolded = false; // 새 답변은 펼친 채로
         _answeredNotice = _notice;
         _done = _agents.length;
         _step = _Step.answer;
@@ -234,7 +268,10 @@ class _CounselScreenState extends State<CounselScreen> {
         _resumeTitle = null;
         _caseId = null;
         _step = _Step.start;
+        _barFolded = false;
         _log.clear();
+        _answerFor.clear();
+        _answeredUpTo = 0;
         _typed.clear();
         _pending = '';
         _answer = null;
@@ -243,10 +280,36 @@ class _CounselScreenState extends State<CounselScreen> {
         _fraudType = null;
       });
 
+  // 폰 뒤로가기·위쪽 '◀ 뒤로': 상담 안에서 한 단계씩 뒤로. 맨 처음 화면에서만 나간다.
+  void _goBack() {
+    switch (_step) {
+      case _Step.start:
+        Navigator.of(context).maybePop();
+      case _Step.working:
+        break; // 확인 맡기는 중에는 그대로
+      case _Step.confirm:
+        setState(() {
+          _input.text = _pending;
+          _pending = '';
+          _step = _Step.story;
+        });
+      case _Step.answer:
+        setState(() => _step = _Step.story);
+      case _Step.story:
+        if (_notice) {
+          setState(() => _notice = false);
+        } else {
+          _restart();
+        }
+      case _Step.pickStage:
+        setState(() => _step = _Step.start);
+    }
+  }
+
   Future<void> _pickType() async {
     final k = await showFraudTypePicker(context, current: _fraudType);
     if (k == null || !mounted) return;
-    setState(() => _fraudType = k.isEmpty ? null : k);
+    setState(() => _fraudType = k); // '' = 상담사가 분류
   }
 
   // ───────── 화면 ─────────
@@ -255,7 +318,12 @@ class _CounselScreenState extends State<CounselScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _step == _Step.start,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBack();
+      },
+      child: Scaffold(
       backgroundColor: _textOnly ? Px.paper : Px.ink,
       body: SafeArea(
         child: LayoutBuilder(builder: (context, c) {
@@ -290,39 +358,40 @@ class _CounselScreenState extends State<CounselScreen> {
           ]);
         }),
       ),
+      ),
     );
   }
 
   Widget _topBar() => Container(
-        padding: const EdgeInsets.only(left: 4, right: 2),
+        padding: const EdgeInsets.only(left: 4, right: 4),
         decoration: pxBox(shadow: 3),
         child: Row(children: [
           TextButton(
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: _goBack,
             style: TextButton.styleFrom(foregroundColor: Px.ink, minimumSize: const Size(44, 44)),
-            child: const Text('◀ 홈', style: TextStyle(fontFamily: Px.title, fontSize: 18)),
+            child: const Text('◀ 뒤로', style: TextStyle(fontFamily: Px.title, fontSize: 18)),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+            style: TextButton.styleFrom(
+              backgroundColor: Px.ink,
+              foregroundColor: Colors.white,
+              shape: const RoundedRectangleBorder(),
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
+            child: const Text('홈', style: TextStyle(fontFamily: Px.title, fontSize: 16)),
           ),
           const Spacer(),
           Semantics(
             toggled: _textOnly,
             child: TextButton(
               onPressed: () => setState(() => _textOnly = !_textOnly),
-              style: TextButton.styleFrom(
-                backgroundColor: Px.ink,
-                foregroundColor: Colors.white,
-                shape: const RoundedRectangleBorder(),
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
+              style: TextButton.styleFrom(foregroundColor: Px.sub, minimumSize: const Size(44, 44)),
               child: Text(_textOnly ? '도트로 보기' : '글로만 보기',
                   style: const TextStyle(fontFamily: Px.title, fontSize: 16)),
             ),
-          ),
-          const Spacer(),
-          TextButton(
-            onPressed: _restart,
-            style: TextButton.styleFrom(foregroundColor: Px.sub, minimumSize: const Size(44, 44)),
-            child: const Text('처음부터', style: TextStyle(fontFamily: Px.title, fontSize: 16)),
           ),
         ]),
       );
@@ -337,7 +406,22 @@ class _CounselScreenState extends State<CounselScreen> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
                   children: [
-                    for (final m in _log) _Said(m.text, fromMe: m.fromMe),
+                    for (var i = 0; i < _log.length; i++)
+                      if (_log[i].fromMe &&
+                          _answerFor[i] != null &&
+                          // 지금 카드로 보이는 답변만 뺀다 (입력칸을 눌러 카드가 사라지면 다시 볼 수 있게)
+                          !(_step == _Step.answer && identical(_answerFor[i], _answer)))
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _showPastAnswer(_answerFor[i]!),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                            _Said(_log[i].text, fromMe: true),
+                            const Text('눌러서 이 말의 답변 다시 보기',
+                                style: TextStyle(fontSize: 11, color: Px.sub)),
+                          ]),
+                        )
+                      else
+                        _Said(_log[i].text, fromMe: _log[i].fromMe),
                     PixelPopIn(
                       key: ValueKey('line-$_step-$_notice-${_answer != null}'),
                       child: _Said(_counselorLine, fromMe: false),
@@ -346,15 +430,39 @@ class _CounselScreenState extends State<CounselScreen> {
                     if (_step == _Step.working) PixelPopIn(child: _workingCard()),
                     if (_step == _Step.answer && _answer != null)
                       PixelPopIn(key: _answerKey, child: _answerCard(_answer!)),
+                    // 상담사가 묻는 말은 카드 안에 묻히지 않게 대화창에 상담사 말로 따로 보인다
+                    if (_step == _Step.answer && _answer != null)
+                      for (final q in _answer!.questions) PixelPopIn(child: _Said(q, fromMe: false)),
                   ],
                 ),
               ),
-              _bottomBar(),
+              if (_canFold) _foldHandle(),
+              if (!(_canFold && _barFolded)) _bottomBar(),
             ]),
           ),
         ),
         const Positioned(left: 12, top: -16, child: PixelTag('상담사')),
       ]);
+
+  // 답변이 나온 뒤에만 아래 영역을 접을 수 있다 (손잡이를 누르거나 아래로 끌기, 위로 끌면 펼침)
+  bool get _canFold => _answer != null && (_step == _Step.answer || _step == _Step.story);
+
+  Widget _foldHandle() => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _barFolded = !_barFolded),
+        onVerticalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v > 100) setState(() => _barFolded = true);
+          if (v < -100) setState(() => _barFolded = false);
+        },
+        child: Container(
+          height: 34,
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Px.ink, width: 3))),
+          alignment: Alignment.center,
+          child: Text(_barFolded ? '▲ 입력 펼치기' : '▼ 아래로 접기',
+              style: const TextStyle(fontFamily: Px.title, fontSize: 14, color: Px.sub)),
+        ),
+      );
 
   Widget _bottomBar() {
     final choices = <Widget>[];
@@ -384,6 +492,12 @@ class _CounselScreenState extends State<CounselScreen> {
           }));
         }
       case _Step.story:
+        // 재판 중·판결 이후면 내 사건 조회 버튼을 맨 앞에 둔다 (조회해 오면 진행 상황이 사건에 저장된다)
+        if (_answer == null &&
+            !_notice &&
+            (_stage == CaseStage.trial || _stage == CaseStage.afterVerdict)) {
+          choices.add(_choice('내 사건 조회로 지금 상황 가져오기', primary: true, onTap: _openStatusRead));
+        }
         if (_resumeTitle != null && _answer == null && !_notice) {
           choices.add(_choice('단계가 바뀌었어요', small: true, onTap: () {
             _say('단계가 바뀌었어요');
@@ -393,7 +507,9 @@ class _CounselScreenState extends State<CounselScreen> {
         // 처음 이야기할 때 사기 유형을 직접 고를 수 있다 (선택. 안 고르면 상담사가 분류)
         if (_answer == null && !_notice) {
           choices.add(_choice(
-              _fraudType == null ? '사기 유형 고르기 (선택)' : '유형: ${fraudTypeLabel(_fraudType)} (바꾸기)',
+              _fraudType == null
+                  ? '사기 유형 고르기 (선택)'
+                  : '유형: ${_fraudType!.isEmpty ? '상담사가 분류' : fraudTypeLabel(_fraudType)} (바꾸기)',
               small: true,
               onTap: _pickType));
         }
@@ -418,6 +534,9 @@ class _CounselScreenState extends State<CounselScreen> {
                   })),
         ]);
       case _Step.answer:
+        if (_stage == CaseStage.trial || _stage == CaseStage.afterVerdict) {
+          choices.add(_choice('상대가 돈을 안 줄 때 (강제집행 안내)', onTap: _openEnforcement));
+        }
         choices.addAll([
           _choice('결과나 통지서를 받았어요', primary: true, onTap: _openFollowup),
           _choice('통지서 문구 그대로 적기', onTap: () {
@@ -520,7 +639,7 @@ class _CounselScreenState extends State<CounselScreen> {
         const SizedBox(height: 6),
         _row('지금 위치', _stage.label + (_notice ? ' · 통지서 받음' : '')),
         _row('말씀하신 내용', p.text),
-        if (_fraudType != null) _row('사기 유형', fraudTypeLabel(_fraudType) ?? ''),
+        if (_fraudType != null) _row('사기 유형', _fraudType!.isEmpty ? '상담사가 분류' : (fraudTypeLabel(_fraudType) ?? '')),
         if (_caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
         const SizedBox(height: 6),
         Text(
@@ -600,13 +719,65 @@ class _CounselScreenState extends State<CounselScreen> {
     if (!mounted) return;
     final r = await pxPush<FollowupResult>(
         context, (_) => FollowupScreen(stage: _stage, facts: facts));
+    await _handleFollowupResult(r);
+  }
+
+  /// 판결·배상명령 뒤에도 돈을 안 줄 때: 강제집행 절차 안내(조문 근거)를 바로 연다.
+  Future<void> _openEnforcement() async {
+    final facts = await _facts();
+    if (!mounted) return;
+    await pxPush<FollowupResult>(
+        context, (_) => FollowupScreen(stage: _stage, facts: facts, initial: Outcome.enforcement));
+  }
+
+  /// 내 사건 조회를 바로 연다. 읽은 진행 상황은 상담에 이어 사건에 저장된다.
+  Future<void> _openStatusRead() async {
+    final facts = await _facts();
+    if (!mounted) return;
+    final r = await pxPush<FollowupResult>(
+        context, (_) => StatusReadScreen(stage: _stage, facts: facts));
+    await _handleFollowupResult(r);
+  }
+
+  Future<void> _handleFollowupResult(FollowupResult? r) async {
     if (r == null || !mounted) return;
-    _say('${r.outcome.label}을(를) 받았어요');
+    final pg = r.progress;
+    _say(pg != null ? '조회해 보니 ${pg.headline}. ${pg.detail.replaceAll('\n', ' ')}' : '${r.outcome.label}을(를) 받았어요');
+    if (pg != null) await _applyProgress(r, pg);
     setState(() {
       if (r.nextStage != null) _stage = r.nextStage!;
       _notice = false;
       _step = _Step.story;
     });
+  }
+
+  /// 내 사건 조회에서 읽은 재판 진행 상황을 저장된 사건의 단계·타임라인에 반영한다 (저장된 사건이 있을 때만)
+  Future<void> _applyProgress(FollowupResult r, CaseProgress pg) async {
+    final repo = widget.repo;
+    if (repo == null) return;
+    final id = _caseId;
+    if (id == null) {
+      // 저장된 사건 없이 들어온 상담이면 읽은 진행 상황으로 새 사건을 만든다
+      final newId = await repo.save(CaseBundle(
+        record: CaseRecord(title: '조회한 재판 사건', stage: r.nextStage ?? CaseStage.trial, summary: pg.headline),
+        timeline: [for (final e in pg.events) TimelineEvent(date: e.date, content: e.text, planned: e.planned)],
+      ));
+      if (mounted) setState(() => _caseId = newId);
+      return;
+    }
+    final b = await repo.load(id);
+    if (b == null) return;
+    final have = {for (final t in b.timeline) '${t.date?.toIso8601String()} ${t.content}'};
+    final extra = [
+      for (final e in pg.events)
+        if (!have.contains('${e.date?.toIso8601String()} ${e.text}'))
+          TimelineEvent(date: e.date, content: e.text, planned: e.planned),
+    ];
+    await repo.save(CaseBundle(
+      record: b.record.copyWith(stage: r.nextStage ?? b.record.stage),
+      timeline: [...b.timeline, ...extra],
+      evidence: b.evidence,
+    ));
   }
 
   /// 5주차: 한 장 요약 + PDF
@@ -633,7 +804,30 @@ class _CounselScreenState extends State<CounselScreen> {
     }
   }
 
-  Widget _answerCard(CounselAnswer a) => Padding(
+  /// 지난 말풍선을 눌렀을 때: 그 말에 받았던 상담 답변을 아래 창으로 다시 보여준다
+  void _showPastAnswer(CounselAnswer a) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Px.paper,
+      shape: const RoundedRectangleBorder(),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('이전 답변', style: TextStyle(fontFamily: Px.title, fontSize: 20)),
+              // 창은 화면의 setState 로는 다시 그려지지 않아서, 펼치기 토글용 갱신을 따로 넘긴다
+              StatefulBuilder(builder: (_, refresh) => _answerCard(a, onToggle: () => refresh(() {}))),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _answerCard(CounselAnswer a, {VoidCallback? onToggle}) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -676,12 +870,8 @@ class _CounselScreenState extends State<CounselScreen> {
                 const Text('이 유형에서 도움받을 곳', style: TextStyle(fontFamily: Px.title, fontSize: 17)),
                 for (final h in a.typeHelp)
                   InkWell(
-                    onTap: () async {
-                      await Clipboard.setData(ClipboardData(text: h.$2));
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('${h.$1} ${h.$2} 를 복사했어요')));
-                    },
+                    onTap: () => openContact(context, h.$1, h.$2),
+                    onLongPress: () => copyContact(context, h.$1, h.$2),
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -701,7 +891,7 @@ class _CounselScreenState extends State<CounselScreen> {
                   ),
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text('누르면 번호·주소가 복사돼요.', style: TextStyle(fontSize: 11, color: Px.faint)),
+                  child: Text('누르면 전화나 사이트로 이동하고, 길게 누르면 복사돼요.', style: TextStyle(fontSize: 11, color: Px.faint)),
                 ),
               ]),
             ),
@@ -760,17 +950,15 @@ class _CounselScreenState extends State<CounselScreen> {
             const SizedBox(height: 8),
             ReviewBox(a.review!),
           ],
-          if (a.questions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            for (final q in a.questions)
-              Text('상담사 질문: $q', style: const TextStyle(fontSize: 14, height: 1.5)),
-          ],
           const SizedBox(height: 10),
           Semantics(
             button: true,
             expanded: _showHow,
             child: InkWell(
-              onTap: () => setState(() => _showHow = !_showHow),
+              onTap: () {
+                setState(() => _showHow = !_showHow);
+                onToggle?.call();
+              },
               child: Container(
                 constraints: const BoxConstraints(minHeight: 40),
                 alignment: Alignment.centerLeft,

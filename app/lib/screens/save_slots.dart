@@ -5,7 +5,6 @@ import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../ui/pixel.dart';
 import 'case_input_screen.dart';
-import 'case_list_screen.dart';
 import 'case_record_screen.dart';
 
 /// "사건 불러오기" 창 (목업 Main 의 저장 슬롯). 슬롯을 누르면 그 사건으로 상담을 이어간다.
@@ -28,12 +27,33 @@ class _SlotDialog extends StatefulWidget {
 
 class _SlotDialogState extends State<_SlotDialog> {
   late Future<List<CaseRecord>> _cases = widget.repo.listCases();
+  bool _manage = false; // 사건 관리 중: 오른쪽 기록 버튼이 X(삭제)로 바뀐다
 
   /// 슬롯에 보이는 "DAY n": 피해 날(없으면 처음 저장한 날)부터 며칠째인지
   static String _day(CaseRecord c) {
     final from = c.incidentDate ?? c.createdAt;
     final d = DateTime.now().difference(DateTime(from.year, from.month, from.day)).inDays + 1;
     return 'DAY ${d < 1 ? 1 : d}';
+  }
+
+  Future<void> _confirmDelete(CaseRecord c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('삭제하시겠습니까?'),
+        content: Text('"${c.title}" 기록이 이 기기에서 지워지고 되돌릴 수 없어요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('삭제')),
+        ],
+      ),
+    );
+    if (ok != true || c.id == null) return;
+    await widget.repo.delete(c.id!);
+    if (!mounted) return;
+    setState(() {
+      _cases = widget.repo.listCases();
+    });
   }
 
   Future<void> _go(Widget Function(BuildContext) page) async {
@@ -88,8 +108,10 @@ class _SlotDialogState extends State<_SlotDialog> {
                                 titleStyle: title,
                                 onTap: () =>
                                     _go((_) => CounselScreen(repo: widget.repo, caseId: c.id)),
+                                manage: _manage,
                                 onRecord: () =>
                                     _go((_) => CaseRecordScreen(repo: widget.repo, caseId: c.id!)),
+                                onDelete: () => _confirmDelete(c),
                               ),
                             ),
                           // 빈 슬롯 → 새 사건 적기
@@ -123,9 +145,9 @@ class _SlotDialogState extends State<_SlotDialog> {
                       ),
                       if (cases.isNotEmpty)
                         TextButton(
-                          onPressed: () => _go((_) => CaseListScreen(repo: widget.repo)),
-                          child: const Text('사건 관리 (고치기·지우기)',
-                              style: TextStyle(color: Px.sub, fontSize: 13)),
+                          onPressed: () => setState(() => _manage = !_manage),
+                          child: Text(_manage ? '관리 끝내기' : '사건 관리 (지우기)',
+                              style: const TextStyle(color: Px.sub, fontSize: 13)),
                         ),
                       const Text('사건 데이터는 이 기기에만 암호화해서 저장돼요',
                           textAlign: TextAlign.center,
@@ -150,10 +172,13 @@ class _Slot extends StatelessWidget {
     required this.titleStyle,
     required this.onTap,
     required this.onRecord,
+    required this.onDelete,
+    this.manage = false,
   });
   final String title, day, sub;
   final TextStyle titleStyle;
-  final VoidCallback onTap, onRecord;
+  final VoidCallback onTap, onRecord, onDelete;
+  final bool manage;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -178,9 +203,9 @@ class _Slot extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: '내 사건 기록 보기',
-            onPressed: onRecord,
-            icon: const Icon(Icons.article_outlined, color: Px.ink),
+            tooltip: manage ? '이 사건 삭제' : '내 사건 기록 보기',
+            onPressed: manage ? onDelete : onRecord,
+            icon: Icon(manage ? Icons.close : Icons.article_outlined, color: manage ? Px.red : Px.ink),
           ),
         ]),
       );
