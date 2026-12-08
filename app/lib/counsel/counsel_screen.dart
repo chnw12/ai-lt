@@ -11,6 +11,7 @@ import '../guide/case_progress.dart';
 import '../guide/followup_screen.dart';
 import '../guide/fraud_type_picker.dart';
 import '../guide/help_agencies.dart';
+import '../guide/status_read_screen.dart';
 import '../screens/case_input_screen.dart';
 import '../screens/case_record_screen.dart';
 import '../screens/doc_draft_screen.dart';
@@ -450,6 +451,12 @@ class _CounselScreenState extends State<CounselScreen> {
           }));
         }
       case _Step.story:
+        // 재판 중·판결 이후면 내 사건 조회 버튼을 맨 앞에 둔다 (조회해 오면 진행 상황이 사건에 저장된다)
+        if (_answer == null &&
+            !_notice &&
+            (_stage == CaseStage.trial || _stage == CaseStage.afterVerdict)) {
+          choices.add(_choice('내 사건 조회로 지금 상황 가져오기', primary: true, onTap: _openStatusRead));
+        }
         if (_resumeTitle != null && _answer == null && !_notice) {
           choices.add(_choice('단계가 바뀌었어요', small: true, onTap: () {
             _say('단계가 바뀌었어요');
@@ -668,6 +675,19 @@ class _CounselScreenState extends State<CounselScreen> {
     if (!mounted) return;
     final r = await pxPush<FollowupResult>(
         context, (_) => FollowupScreen(stage: _stage, facts: facts));
+    await _handleFollowupResult(r);
+  }
+
+  /// 내 사건 조회를 바로 연다. 읽은 진행 상황은 상담에 이어 사건에 저장된다.
+  Future<void> _openStatusRead() async {
+    final facts = await _facts();
+    if (!mounted) return;
+    final r = await pxPush<FollowupResult>(
+        context, (_) => StatusReadScreen(stage: _stage, facts: facts));
+    await _handleFollowupResult(r);
+  }
+
+  Future<void> _handleFollowupResult(FollowupResult? r) async {
     if (r == null || !mounted) return;
     final pg = r.progress;
     _say(pg != null ? '조회해 보니 ${pg.headline}. ${pg.detail.replaceAll('\n', ' ')}' : '${r.outcome.label}을(를) 받았어요');
