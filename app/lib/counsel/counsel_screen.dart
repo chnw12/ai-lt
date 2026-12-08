@@ -246,7 +246,7 @@ class _CounselScreenState extends State<CounselScreen> {
   Future<void> _pickType() async {
     final k = await showFraudTypePicker(context, current: _fraudType);
     if (k == null || !mounted) return;
-    setState(() => _fraudType = k.isEmpty ? null : k);
+    setState(() => _fraudType = k); // '' = 상담사가 분류
   }
 
   // ───────── 화면 ─────────
@@ -393,7 +393,9 @@ class _CounselScreenState extends State<CounselScreen> {
         // 처음 이야기할 때 사기 유형을 직접 고를 수 있다 (선택. 안 고르면 상담사가 분류)
         if (_answer == null && !_notice) {
           choices.add(_choice(
-              _fraudType == null ? '사기 유형 고르기 (선택)' : '유형: ${fraudTypeLabel(_fraudType)} (바꾸기)',
+              _fraudType == null
+                  ? '사기 유형 고르기 (선택)'
+                  : '유형: ${_fraudType!.isEmpty ? '상담사가 분류' : fraudTypeLabel(_fraudType)} (바꾸기)',
               small: true,
               onTap: _pickType));
         }
@@ -520,7 +522,7 @@ class _CounselScreenState extends State<CounselScreen> {
         const SizedBox(height: 6),
         _row('지금 위치', _stage.label + (_notice ? ' · 통지서 받음' : '')),
         _row('말씀하신 내용', p.text),
-        if (_fraudType != null) _row('사기 유형', fraudTypeLabel(_fraudType) ?? ''),
+        if (_fraudType != null) _row('사기 유형', _fraudType!.isEmpty ? '상담사가 분류' : (fraudTypeLabel(_fraudType) ?? '')),
         if (_caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
         const SizedBox(height: 6),
         Text(

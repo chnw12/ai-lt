@@ -94,7 +94,9 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
    조문에 없으면 기한을 쓰지 마라. 계산하거나 지어내지 마라.
 4. 목록에 없는 법 조문 번호를 reply·todo 에 쓰지 마라.
 5. todo 는 지금 바로 할 수 있는 일 3개, 한 줄씩.
-6. 모르는 것은 questions 에 최대 2개로 묻는다."""
+6. 모르는 것은 questions 에 최대 2개로 묻는다.
+7. '앞선 대화'에 이미 안내한 할 일이 있고 사용자가 그걸 했다고 말하면, 같은 할 일을 다시 쓰지 말고
+   "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다."""
 
 
 def _authorities_block(auths: list[Authority]) -> str:
@@ -185,6 +187,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         f"지금 단계: {stage_label}\n"
         f"사기 유형: {fraud_label}. {fraud_types.TYPE_HINT.get(ftype, '')}\n"
         f"사건 정리: {intake.summary}\n"
+        f"앞선 대화: {json.dumps([f'{r}: {t}' for r, t in history], ensure_ascii=False)}\n"
         f"이번에 한 말: {message}\n"
         f"타임라인: {json.dumps([f'{d} {c}' + (' (예정)' if p else '') for d, c, p in tl_sorted], ensure_ascii=False)}\n"
         f"빠진 증거: {json.dumps(missing, ensure_ascii=False)}\n"
