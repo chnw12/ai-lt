@@ -8,12 +8,15 @@ import 'package:flutter/material.dart';
 import '../counsel/counsel_api.dart';
 import '../counsel/review_box.dart';
 import '../counsel/redactor.dart';
+import '../data/models.dart';
 import '../guide/guide_api.dart';
 import '../ui/pixel.dart';
 
 class QaScreen extends StatefulWidget {
-  const QaScreen({super.key, this.api});
+  const QaScreen({super.key, this.api, this.stage, this.seedAnswer});
   final GuideApi? api;
+  final CaseStage? stage; // 내 사건 단계를 알면 그 단계에 맞춰 답한다
+  final String? seedAnswer; // 상담 답변에서 이어 올 때: 앞 답변을 첫 말풍선으로 두고 기억한다
 
   @override
   State<QaScreen> createState() => _QaScreenState();
@@ -56,6 +59,15 @@ class _QaScreenState extends State<QaScreen> {
   String? _lastQuestion;
 
   @override
+  void initState() {
+    super.initState();
+    final seed = widget.seedAnswer;
+    if (seed != null && seed.trim().isNotEmpty) {
+      _turns.add(_Turn.bot(QaAnswer(_redactor.redact(seed).text, [], ['다음에 뭘 해야 해요?', '기한이 언제까지예요?'], 'my_case', '')));
+    }
+  }
+
+  @override
   void dispose() {
     _input.dispose();
     _scroll.dispose();
@@ -68,7 +80,7 @@ class _QaScreenState extends State<QaScreen> {
     _input.clear();
     final masked = _redactor.redact(q);
     final history = <(String, String)>[
-      for (final t in _turns.where((t) => !t.error).toList().reversed.take(4).toList().reversed)
+      for (final t in _turns.where((t) => !t.error).toList().reversed.take(8).toList().reversed)
         (t.fromMe ? 'user' : 'assistant', t.text),
     ];
     setState(() {
@@ -78,7 +90,7 @@ class _QaScreenState extends State<QaScreen> {
     });
     _toEnd();
     try {
-      final a = await _api.ask(masked.text, history);
+      final a = await _api.ask(masked.text, history, stage: widget.stage?.name);
       if (mounted) setState(() => _turns.add(_Turn.bot(a)));
     } on CounselApiException catch (e) {
       if (mounted) setState(() => _turns.add(_Turn.err(e.message)));
@@ -105,7 +117,8 @@ class _QaScreenState extends State<QaScreen> {
             : (last.ans?.suggestions ?? (last.error ? const <String>[] : const <String>[])));
     return Scaffold(
       backgroundColor: Px.paper,
-      appBar: AppBar(title: const Text('궁금한 것 물어보기')),
+      appBar: AppBar(
+          title: Text(widget.stage == null ? '궁금한 것 물어보기' : '이어서 물어보기 · ${widget.stage!.label}')),
       body: Column(children: [
         Expanded(
           child: ListView(

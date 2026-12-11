@@ -16,10 +16,10 @@ from pydantic import BaseModel, Field
 from . import citation_check, review
 from .law_source import TELECOM_LAW, Authority, LawSource
 from .llm import LLMBusy, LLMRefused, StructuredLLM
-from .pipeline import RENAMED, CiteOut, _authorities_block
+from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block
 from .redact import redact
 from .router import get_law_source, get_llm, get_reviewer
-from .schemas import DISCLAIMER, Citation, ReviewResult
+from .schemas import DISCLAIMER, Citation, ReviewResult, Stage
 
 
 class QaTurn(BaseModel):
@@ -29,7 +29,8 @@ class QaTurn(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
-    history: list[QaTurn] = Field(default_factory=list, max_length=10)
+    history: list[QaTurn] = Field(default_factory=list, max_length=12)
+    stage: Stage | None = None  # 사건 단계를 알면 그 단계에 맞춰 답한다 (12/11)
 
 
 class AskResponse(BaseModel):
@@ -102,7 +103,9 @@ ANSWER_SYSTEM = """너는 사기 피해자용 앱의 '법률 절차 질문 답�
 1. 법률 자문이 아니라 절차 정보다. 개별 사건의 결과를 단정하지 마라.
 2. 근거는 아래 '조회된 조문' id 만, quote 는 원문에서 그대로 복사한 짧은 문장.
 3. 목록에 없는 조문 번호를 answer 에 쓰지 마라. 기한 숫자는 조회된 조문에 있을 때만 쓴다.
-4. suggestions 는 이어서 물어볼 만한 짧은 질문 2~3개."""
+4. suggestions 는 이어서 물어볼 만한 짧은 질문 2~3개.
+5. '사용자 사건 단계'가 있으면 그 단계 이후에 할 수 있는 절차 위주로 답한다. 이미 지난 단계 절차는 길게 설명하지 않는다.
+6. "변호사와 상담하세요"로 넘기지 말고, 조회된 조문 안에서 절차를 직접 단계별로 안내한다."""
 
 OFF_TOPIC = "저는 사기 피해 절차만 안내할 수 있어요. 고소, 수사, 재판, 피해금 돌려받기에 대해 물어봐 주세요."
 MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상담 시작하기'로 이야기해 주세요."
@@ -113,7 +116,7 @@ log = logging.getLogger("counsel.qa")
 
 async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
     q = redact(req.question)[0]
-    hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-4:]]
+    hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
     plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
     scope = plan.scope if plan.scope in ("general", "my_case", "off_topic") else "general"
     if scope == "off_topic":
@@ -152,7 +155,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
 
     out = await llm.ask(
         ANSWER_SYSTEM,
-        f"질문: {q}\n앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
+        f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[req.stage] if req.stage else '모름(일반 설명)'}\n앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
         AnswerOut,
         max_tokens=2000,
     )

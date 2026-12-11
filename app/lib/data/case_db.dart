@@ -23,6 +23,7 @@ class CaseDb {
       version: kCaseDbVersion,
       onConfigure: configureCaseDb,
       onCreate: createCaseSchema,
+      onUpgrade: upgradeCaseSchema,
     );
     return _db!;
   }

@@ -12,7 +12,9 @@ import '../guide/followup_screen.dart';
 import '../guide/fraud_type_picker.dart';
 import '../guide/guide_api.dart';
 import '../guide/help_agencies.dart';
+import '../evidence/evidence_screen.dart';
 import '../guide/status_read_screen.dart';
+import '../qa/qa_screen.dart';
 import '../screens/case_input_screen.dart';
 import '../screens/case_record_screen.dart';
 import '../screens/doc_draft_screen.dart';
@@ -960,6 +962,28 @@ class _CounselScreenState extends State<CounselScreen> {
               ),
             ),
           ],
+          if (widget.repo != null && _caseId != null) ...[
+            const SizedBox(height: 10),
+            PixelButton(
+              onTap: () => pxPush(context,
+                  (_) => EvidenceScreen(store: widget.repo!.evidence, caseId: _caseId!)),
+              minHeight: 44,
+              shadow: 0,
+              alignment: Alignment.center,
+              child: const Text('증거 수집 (사진·파일 넣기)',
+                  style: TextStyle(fontFamily: Px.title, fontSize: 17, color: Px.ink)),
+            ),
+          ],
+          const SizedBox(height: 10),
+          PixelButton(
+            key: const Key('ask-more'),
+            onTap: () => pxPush(context, (_) => QaScreen(stage: _stage, seedAnswer: a.reply)),
+            minHeight: 44,
+            shadow: 0,
+            alignment: Alignment.center,
+            child: const Text('이어서 물어보기 (채팅)',
+                style: TextStyle(fontFamily: Px.title, fontSize: 17, color: Px.ink)),
+          ),
           const SizedBox(height: 10),
           PixelButton(
             onTap: () => _openSummary(a),

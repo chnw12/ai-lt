@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
+import '../evidence/evidence_screen.dart';
 import '../ui/pixel.dart';
 import 'case_input_screen.dart';
 import 'doc_draft_screen.dart';
@@ -91,6 +92,21 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                 Text('빠진 증거 $missing개가 있어요. 구하면 "기록 고치기"에서 있음으로 바꿔 주세요.',
                     style: const TextStyle(fontSize: 13, color: Px.red)),
               ],
+              const SizedBox(height: 10),
+              PixelButton(
+                onTap: () => pxPush(context,
+                    (_) => EvidenceScreen(store: widget.repo.evidence, caseId: widget.caseId)),
+                minHeight: 44,
+                shadow: 0,
+                border: 2,
+                child: const Row(children: [
+                  Expanded(
+                    child: Text('증거 보관함 (사진·파일 넣기)',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                  ),
+                  Text('›', style: TextStyle(fontSize: 18)),
+                ]),
+              ),
               const SizedBox(height: 18),
               _h('타임라인'),
               Container(

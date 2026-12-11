@@ -41,6 +41,15 @@ BASE_QUERIES = {
 }
 NOTICE_QUERIES = ["형사소송법 제245조의7"]
 
+# 진행 단계별로 답의 초점을 다르게 한다 (12/11). 사실이 아니라 '무엇을 먼저 안내할지'만 정한다.
+STAGE_GUIDE = {
+    "beforeReport": "아직 신고·고소 전이다. 피해금이 계좌에 있을 때 급한 것(지급정지 신고, 증거 보존)을 먼저, 그다음 고소장·신고 방법을 안내한다.",
+    "police": "경찰 수사 중이다. 수사에 협조하는 방법(추가 증거 내기, 진행 확인)과 결정이 나왔을 때 다음 선택(이의신청 등)을 안내한다. 이미 한 신고는 다시 하라고 하지 않는다.",
+    "prosecution": "검찰 단계다. 검사의 처분(기소·불기소)에 따라 갈리는 다음 절차(항고, 재정신청, 재판 준비)를 안내하고, 기한이 짧은 것을 먼저 말한다.",
+    "trial": "재판 중이다. 피해자가 재판에서 할 수 있는 일(배상명령 신청, 피해자 진술, 탄원서)을 먼저 안내한다. 이미 끝난 수사 절차는 되풀이하지 않는다.",
+    "afterVerdict": "판결이 난 뒤다. 판결문 확인, 상대가 돈을 안 줄 때(강제집행) 같은 이후 절차를 직접 단계별로 안내한다. 수사·고소 절차는 꺼내지 않는다.",
+}
+
 # 폐지·이관된 옛 조문 → 지금 조문. AI 가 옛 지식으로 고른 이름을 조회 전에 바꾼다.
 RENAMED = {
     "검찰청법 제10조": "공소청법 제57조",  # 2026-10-02 공소청법(법률 제21490호)으로 폐지
@@ -190,6 +199,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     # 4) 대응안 작성 (AI)
     draft_input = (
         f"지금 단계: {stage_label}\n"
+        f"이 단계의 답변 방향: {STAGE_GUIDE[stage]}\n"
         f"사기 유형: {fraud_label}. {fraud_types.TYPE_HINT.get(ftype, '')}\n"
         f"사건 정리: {intake.summary}\n"
         f"앞선 대화: {json.dumps([f'{r}: {t}' for r, t in history], ensure_ascii=False)}\n"
