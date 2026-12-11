@@ -120,3 +120,15 @@ def test_topic_search_when_numbers_fail():
         app.dependency_overrides[get_reviewer] = lambda: R()
         body = TestClient(app).post("/ask", json={"question": q}).json()
         assert body["review"]["status"] == "passed" and seen == [[art.id]]
+
+
+def test_stage_is_passed_to_answer():
+    llm = FakeLLM()
+    body = make(llm).post("/ask", json={"question": "배상명령이 뭐예요?", "stage": "trial"}).json()
+    assert body["scope"] == "general"
+    assert any("재판 중이다" in u for u in llm.seen)
+
+
+def test_unknown_stage_rejected():
+    r = make(FakeLLM()).post("/ask", json={"question": "배상명령이 뭐예요?", "stage": "nope"})
+    assert r.status_code == 422

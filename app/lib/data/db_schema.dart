@@ -1,11 +1,32 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
 /// DB 버전. 표 구조를 바꾸면 올리고 onUpgrade 에 변경을 적는다.
-const int kCaseDbVersion = 1;
+const int kCaseDbVersion = 2; // 2: 증거 파일 보관(evidence_files)
 
 Future<void> configureCaseDb(Database db) async {
   // 사건을 지우면 딸린 타임라인·증거도 같이 지워지도록
   await db.execute('PRAGMA foreign_keys = ON');
+}
+
+/// 증거 사진·파일 보관 표 (DB 가 SQLCipher 로 암호화돼 있어서 파일 내용도 같이 암호화된다)
+Future<void> createEvidenceFilesTable(Database db) async {
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS evidence_files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      read_text TEXT NOT NULL DEFAULT '',
+      usable INTEGER NOT NULL DEFAULT 1,
+      data BLOB NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  ''');
+}
+
+Future<void> upgradeCaseSchema(Database db, int from, int to) async {
+  if (from < 2) await createEvidenceFilesTable(db);
 }
 
 Future<void> createCaseSchema(Database db, int version) async {
@@ -39,4 +60,5 @@ Future<void> createCaseSchema(Database db, int version) async {
       have INTEGER NOT NULL DEFAULT 1
     )
   ''');
+  await createEvidenceFilesTable(db);
 }

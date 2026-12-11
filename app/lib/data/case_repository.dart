@@ -1,5 +1,6 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../evidence/evidence_store.dart';
 import 'models.dart';
 
 /// 사건 저장·불러오기·지우기. 화면은 이 클래스만 쓴다.
@@ -7,6 +8,9 @@ import 'models.dart';
 class CaseRepository {
   CaseRepository(this._db);
   final Database _db;
+
+  /// 증거 사진·파일 보관 (같은 암호화 DB)
+  EvidenceStore get evidence => EvidenceStore(_db);
 
   /// 새 사건이면 추가, 있던 사건이면 덮어쓴다. 타임라인·증거는 통째로 바꾼다.
   /// 저장된 사건 id 를 돌려준다.

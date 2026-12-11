@@ -124,6 +124,13 @@ class StatusRead {
   }
 }
 
+class EvidenceRead {
+  EvidenceRead(this.label, this.note, this.usable);
+  final String label; // 송금·입금 내역 / 대화 캡처 ... / 증거로 보기 어려움
+  final String note;
+  final bool usable;
+}
+
 class DraftPolish {
   DraftPolish(this.paragraphs, this.fixed, this.notes);
   final List<String> paragraphs;
@@ -171,13 +178,21 @@ class GuideApi {
       StatusRead.fromJson(await _post('/status', {'text': text}));
 
   /// question·history 는 이미 가린 글
-  Future<QaAnswer> ask(String question, List<(String role, String text)> history) async =>
+  Future<QaAnswer> ask(String question, List<(String role, String text)> history,
+          {String? stage}) async =>
       QaAnswer.fromJson(await _post('/ask', {
         'question': question,
+        if (stage != null) 'stage': stage,
         'history': [
           for (final h in history) {'role': h.$1, 'text': h.$2}
         ],
       }));
+
+  /// text 는 사진에서 읽고 이미 가린 글. 사진 원본은 보내지 않는다.
+  Future<EvidenceRead> readEvidence(String text) async {
+    final j = await _post('/evidence/read', {'text': text});
+    return EvidenceRead(j['label'] as String, j['note'] as String, j['usable'] as bool);
+  }
 
   /// facts 는 이미 가린 사실 한 줄씩
   Future<DraftPolish> draft(String kind, List<String> facts, {int? amount}) async {

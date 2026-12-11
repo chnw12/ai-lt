@@ -20,6 +20,9 @@ dependencies:
   printing: ">=5.13.0 <6.0.0"
   webview_flutter: ^4.14.1
   url_launcher: ^6.3.3
+  image_picker: ">=1.0.0 <2.0.0"  # 12/11 증거 사진 고르기
+  file_picker: "^11.0.3"  # 증거 파일 고르기
+  google_mlkit_text_recognition: ">=0.13.0 <2.0.0"  # 폰 안에서 사진 글자 읽기(한글)
 
 dev_dependencies:
   flutter_test:
