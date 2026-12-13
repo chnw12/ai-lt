@@ -1,0 +1,40 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../ui/dot_scenes.dart';
+
+/// 작은 가로형 도트 상담실 배너 (높이 70~110dp, 보통 90).
+/// 기존 [CounselRoom] 도트 장면을 가로로 잘라 보여준다. 캐릭터는 배너 안에서만 나온다.
+class PixelOfficeBanner extends StatelessWidget {
+  const PixelOfficeBanner({super.key, this.height = 90, this.mood = CounselorMood.idle});
+  final double height;
+  final CounselorMood mood;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = height.clamp(70.0, 110.0).toDouble();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.banner),
+      child: Container(
+        height: h,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(AppRadius.banner),
+        ),
+        // 390x392 도트 장면을 가로폭에 맞추고 책상 높이 근처만 보이게 자른다
+        child: FittedBox(
+          fit: BoxFit.cover,
+          alignment: const Alignment(0, 0.25),
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: CounselRoom.designW,
+            height: CounselRoom.designH,
+            child: CounselRoom(mood: mood, nodKey: 0),
+          ),
+        ),
+      ),
+    );
+  }
+}

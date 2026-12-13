@@ -4,7 +4,10 @@ import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../evidence/evidence_screen.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/info_widgets.dart';
+import '../widgets/pixel_office_banner.dart';
 import 'case_input_screen.dart';
 import 'doc_draft_screen.dart';
 
@@ -60,17 +63,45 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(b.record.title,
-                  style: const TextStyle(fontFamily: Px.title, fontSize: 22, color: Px.ink)),
-              const SizedBox(height: 4),
-              Row(children: [
-                PixelTag(b.record.stage.label, size: 14),
-                if (b.record.damageAmount != null) ...[
-                  const SizedBox(width: 8),
-                  Text('피해 ${won(b.record.damageAmount!)}',
-                      style: const TextStyle(fontSize: 13, color: Px.sub)),
-                ],
-              ]),
+              const PixelOfficeBanner(height: 90),
+              const SizedBox(height: 14),
+              InformationCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(b.record.title,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    StatusBadge(b.record.stage.label),
+                    const Spacer(),
+                    if (b.record.damageAmount != null)
+                      Text('피해 ${won(b.record.damageAmount!)}',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                  ]),
+                ]),
+              ),
+              if (b.evidence.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                InformationCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Expanded(
+                          child: Text('증거 준비 현황',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                      Text('${b.evidence.where((e) => e.have).length}/${b.evidence.length}',
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                    ]),
+                    const SizedBox(height: 10),
+                    TaskProgressBar(
+                        done: b.evidence.where((e) => e.have).length, total: b.evidence.length),
+                    const SizedBox(height: 8),
+                    const Text('내가 가진 증거의 비율이에요. 사건이 해결된 정도가 아니에요.',
+                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                  ]),
+                ),
+              ],
               const SizedBox(height: 18),
               _h('증거 목록'),
               _box(
@@ -111,7 +142,8 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
               _h('타임라인'),
               Container(
                 decoration:
-                    BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+                    BoxDecoration(color: Colors.white, border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(16)),
+                clipBehavior: Clip.antiAlias,
                 child: Table(
                   columnWidths: const {0: FixedColumnWidth(84)},
                   children: [
@@ -185,11 +217,11 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
 
   Widget _h(String t) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        child: Text(t, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
       );
 
   Widget _box(List<Widget> children) => Container(
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
 }

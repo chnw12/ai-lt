@@ -5,76 +5,47 @@
 //   - 화면 전환: 검은 화면이 오른쪽에서 왼쪽으로 7칸에 걸쳐 빠지는 와이프
 import 'package:flutter/material.dart';
 
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../theme/app_theme.dart';
+
 /// 목업 색 모음
 class Px {
-  static const ink = Color(0xFF1F2233); // 테두리·글자
-  static const sub = Color(0xFF4A4F63); // 보조 글자
-  static const faint = Color(0xFF8A90A6); // 대기 중 글자
-  static const paper = Color(0xFFF3F1EA); // 글로만 보기 바탕
-  static const memo = Color(0xFFFAF8F2); // 상담 메모 카드
-  static const sand = Color(0xFFE6E1D6); // 표 머리, 안내 칸
-  static const blue = Color(0xFF3E6FD8); // 주 버튼
-  static const blueDark = Color(0xFF2F4F9E);
-  static const blueSoft = Color(0xFFEEF3FF); // 내 말 칸
-  static const red = Color(0xFFB3261E); // 기한·빠진 증거
-  static const green = Color(0xFF2E6B3A);
-  static const chatLine = Color(0xFFDCE7FF); // 서류 초안: 상담에서 가져온 말
-  static const fillIn = Color(0xFFFFE58A); // 서류 초안: 직접 채울 곳
-  static const warn = Color(0xFFFFF8E1);
+  // 리디자인: 옛 도트 색 이름은 그대로 두고 값만 새 색 기준(theme/app_colors.dart)으로 바꿨다.
+  static const ink = AppColors.textPrimary; // 글자 · 도트 그림 윤곽
+  static const sub = AppColors.textSecondary; // 보조 글자
+  static const faint = AppColors.textDisabled; // 대기 중 글자
+  static const paper = AppColors.background; // 화면 바탕
+  static const memo = AppColors.surfaceWarm; // 상담 메모 카드
+  static const sand = AppColors.divider; // 표 머리, 안내 칸
+  static const blue = AppColors.primary; // 주 버튼 (이름만 blue, 실제는 청록)
+  static const blueDark = AppColors.primaryPressed;
+  static const blueSoft = AppColors.primaryLight; // 내 말 칸
+  static const red = AppColors.error; // 기한·빠진 증거
+  static const green = AppColors.success;
+  static const chatLine = AppColors.primaryLight; // 서류 초안: 상담에서 가져온 말
+  static const fillIn = AppColors.emptyField; // 서류 초안: 직접 채울 곳
+  static const warn = AppColors.warning;
 
   /// 목업 제목·버튼 글꼴 (assets/fonts/DoHyeon-Regular.ttf)
   static const title = 'DoHyeon';
 }
 
-/// 앱 전체 테마. 기존 화면(사건 적기 등)도 도트 느낌이 나도록 모서리를 각지게.
-ThemeData pixelTheme() {
-  const square = RoundedRectangleBorder(borderRadius: BorderRadius.zero);
-  const side = BorderSide(color: Px.ink, width: 2);
-  final base = ThemeData(colorSchemeSeed: Px.blue, useMaterial3: true);
-  return base.copyWith(
-    scaffoldBackgroundColor: Px.paper,
-    appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.white,
-      foregroundColor: Px.ink,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      shape: Border(bottom: side),
-      titleTextStyle: TextStyle(fontFamily: Px.title, fontSize: 22, color: Px.ink),
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(backgroundColor: Px.blue, shape: square, side: side),
-    ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-          foregroundColor: Px.ink, backgroundColor: Colors.white, shape: square, side: side),
-    ),
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: Px.blue,
-      foregroundColor: Colors.white,
-      shape: RoundedRectangleBorder(side: side),
-    ),
-    inputDecorationTheme: const InputDecorationTheme(
-      border: OutlineInputBorder(borderRadius: BorderRadius.zero),
-    ),
-    cardTheme: const CardThemeData(shape: RoundedRectangleBorder(side: side)),
-    dialogTheme: const DialogThemeData(
-        shape: RoundedRectangleBorder(side: BorderSide(color: Px.ink, width: 3))),
-    snackBarTheme: const SnackBarThemeData(
-        backgroundColor: Px.ink, behavior: SnackBarBehavior.floating, shape: square),
-  );
-}
+/// 앱 전체 테마 (리디자인: AppTheme.light)
+ThemeData pixelTheme() => AppTheme.light();
 
 /// 흰 바탕 + 남색 테두리 + 오른쪽 아래 딱딱한 그림자 (목업 패널)
 BoxDecoration pxBox({
   Color color = Colors.white,
-  double border = 3,
-  double shadow = 4,
-  Color borderColor = Px.ink,
+  double border = 1,
+  double shadow = 0,
+  Color borderColor = AppColors.border,
 }) =>
     BoxDecoration(
       color: color,
-      border: Border.all(color: borderColor, width: border),
-      boxShadow: shadow == 0 ? null : [BoxShadow(color: Px.ink, offset: Offset(shadow, shadow))],
+      // 옛 호출부가 넘기는 border 2~3, shadow 는 무시: 얇은 테두리 + 둥근 모서리만
+      border: border == 0 ? null : Border.all(color: borderColor, width: border > 1.5 ? 1 : border),
+      borderRadius: BorderRadius.circular(AppRadius.card),
     );
 
 // ───────── 도트 그림 ─────────
@@ -375,7 +346,6 @@ class _PixelButtonState extends State<PixelButton> {
 
   @override
   Widget build(BuildContext context) {
-    final off = _down ? 2.0 : 0.0;
     return Semantics(
       button: true,
       enabled: widget.onTap != null,
@@ -385,16 +355,20 @@ class _PixelButtonState extends State<PixelButton> {
         onTapCancel: () => setState(() => _down = false),
         onTapUp: (_) => setState(() => _down = false),
         onTap: widget.onTap,
-        child: Transform.translate(
-          offset: Offset(off, off),
-          child: Container(
-            constraints: BoxConstraints(minHeight: widget.minHeight),
-            alignment: widget.alignment,
-            padding: widget.padding,
-            decoration: pxBox(
-                color: widget.color, border: widget.border, shadow: _down ? 0 : widget.shadow),
-            child: widget.child,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 80),
+          constraints: BoxConstraints(minHeight: widget.minHeight < 52 ? 52 : widget.minHeight),
+          alignment: widget.alignment,
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: _down && widget.color == Px.blue ? AppColors.primaryPressed : widget.color,
+            borderRadius: BorderRadius.circular(AppRadius.button),
+            // 채운(청록·어두운) 버튼은 테두리 없이, 흰 버튼은 얇은 테두리
+            border: widget.border == 0 || widget.color != Colors.white
+                ? null
+                : Border.all(color: AppColors.border),
           ),
+          child: widget.child,
         ),
       ),
     );

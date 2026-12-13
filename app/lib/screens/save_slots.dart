@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../counsel/counsel_screen.dart';
 import '../data/case_repository.dart';
 import '../data/models.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/info_widgets.dart';
 import 'case_input_screen.dart';
 import 'case_list_screen.dart';
 import 'case_record_screen.dart';
@@ -54,7 +56,7 @@ class _SlotDialogState extends State<_SlotDialog> {
             child: Container(
               constraints: const BoxConstraints(maxWidth: 420, maxHeight: 620),
               padding: const EdgeInsets.all(18),
-              decoration: pxBox(shadow: 5),
+              decoration: pxBox(),
               child: FutureBuilder<List<CaseRecord>>(
                 future: _cases,
                 builder: (context, snap) {
@@ -156,23 +158,24 @@ class _Slot extends StatelessWidget {
   final VoidCallback onTap, onRecord;
 
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(border: Border.all(color: Px.ink, width: 2)),
+  Widget build(BuildContext context) => InformationCard(
+        padding: EdgeInsets.zero,
         child: Row(children: [
           Expanded(
             child: InkWell(
+              borderRadius: BorderRadius.circular(16),
               onTap: onTap,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(
-                        child: Text(title,
-                            style: titleStyle, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    Text(day, style: titleStyle),
-                  ]),
-                  const SizedBox(height: 2),
-                  Text(sub, style: const TextStyle(fontSize: 12, color: Px.sub)),
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 4),
+                  Text('$sub · $day',
+                      style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
                 ]),
               ),
             ),
@@ -180,7 +183,7 @@ class _Slot extends StatelessWidget {
           IconButton(
             tooltip: '내 사건 기록 보기',
             onPressed: onRecord,
-            icon: const Icon(Icons.article_outlined, color: Px.ink),
+            icon: const Icon(Icons.article_outlined, color: AppColors.primary),
           ),
         ]),
       );
