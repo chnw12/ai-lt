@@ -13,6 +13,7 @@ import '../theme/app_spacing.dart';
 import '../ui/pixel.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/info_widgets.dart';
+import '../widgets/send_preview.dart';
 import 'evidence_check.dart';
 import 'evidence_store.dart';
 import 'photo_mask_screen.dart';
@@ -143,7 +144,8 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
       setState(() {
         _working = '폰 안에서 글자를 읽고 있어요';
       });
-      final v = await checkEvidencePhoto(masked, reader: _reader, api: _api);
+      final v = await checkEvidencePhoto(masked,
+          reader: _reader, api: _api, confirm: (t) async => mounted ? confirmSend(context, t) : null);
       if (!mounted) return;
       setState(() => _working = null);
       final choice = await Navigator.of(context).push<EvidenceChoice>(
@@ -404,6 +406,8 @@ class EvidenceResultScreen extends StatelessWidget {
                         child: Text(
                             verdict.note.startsWith(kAiFailedNote)
                                 ? 'AI 확인은 못 했어요'
+                                : verdict.note == kNotSentNote
+                                ? 'AI 확인은 하지 않았어요'
                                 : ok ? '증거로 볼 수 있어요' : '증거로 보기 어려운 사진이에요',
                             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
                   ]),

@@ -181,6 +181,9 @@ void main() {
 
     await t.enterText(find.byType(TextField), '제 번호 010-2222-3333 인데 항고는요?');
     await t.tap(find.text('묻기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(sent.last['question'], isNot(contains('3333')));
     expect((sent.last['history'] as List).length, 2);

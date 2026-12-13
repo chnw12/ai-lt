@@ -147,6 +147,8 @@ void main() {
     await tester.enterText(find.byType(TextField), '항고는 어디에 내요?');
     await tester.tap(find.byKey(const Key('ask-more')));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('보내기')); // 직접 적은 질문은 보내기 전에 확인
+    await tester.pumpAndSettle();
     final qa = tester.widget<QaScreen>(find.byType(QaScreen));
     expect(qa.initialQuestion, '항고는 어디에 내요?');
     expect(qa.stage, CaseStage.beforeReport);

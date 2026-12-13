@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../counsel/counsel_api.dart';
 import '../counsel/review_box.dart';
 import '../counsel/redactor.dart';
+import '../widgets/send_preview.dart';
 import '../data/models.dart';
 import '../guide/guide_api.dart';
 import '../theme/app_colors.dart';
@@ -72,7 +73,7 @@ class _QaScreenState extends State<QaScreen> {
     }
     final first = widget.initialQuestion;
     if (first != null && first.trim().isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _send(first));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _send(first, typed: true));
     }
   }
 
@@ -83,9 +84,15 @@ class _QaScreenState extends State<QaScreen> {
     super.dispose();
   }
 
-  Future<void> _send(String raw) async {
-    final q = raw.trim();
+  /// [typed]: 직접 적은 글이면 보내기 전에 미리보기로 확인한다 (앱이 준 추천 질문은 바로 보냄)
+  Future<void> _send(String raw, {bool typed = false}) async {
+    var q = raw.trim();
     if (q.isEmpty || _busy) return;
+    if (typed) {
+      final ok = await confirmSend(context, _redactor.redact(q).text);
+      if (ok == null || !mounted || _busy) return;
+      q = ok;
+    }
     _input.clear();
     final masked = _redactor.redact(q);
     final history = <(String, String)>[
@@ -278,7 +285,7 @@ class _QaScreenState extends State<QaScreen> {
                       maxLines: 3,
                       maxLength: 1000,
                       enabled: !_busy,
-                      onSubmitted: _send,
+                      onSubmitted: (v) => _send(v, typed: true),
                       decoration: const InputDecoration(
                         hintText: '예: 항고는 어디에 내요?',
                         counterText: '',
@@ -291,7 +298,7 @@ class _QaScreenState extends State<QaScreen> {
                   SizedBox(
                     height: 50,
                     child: FilledButton(
-                      onPressed: _busy ? null : () => _send(_input.text),
+                      onPressed: _busy ? null : () => _send(_input.text, typed: true),
                       style: FilledButton.styleFrom(
                           minimumSize: const Size(64, 50),
                           padding: const EdgeInsets.symmetric(horizontal: 14)),

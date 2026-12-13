@@ -66,7 +66,9 @@ class _Msg {
 
 class _CounselScreenState extends State<CounselScreen> {
   late final CounselApi _api = widget.api ?? CounselApi();
-  final _redactor = Redactor();
+  final List<String> _hidden = []; // 사용자가 더 가려 달라고 한 말 (기기 안에만)
+  Redactor _redactor = Redactor();
+  CounselRequest? _extra; // 이번 글과 같이 보내는 것 (미리보기용)
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
@@ -157,8 +159,15 @@ class _CounselScreenState extends State<CounselScreen> {
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        _scroll
+            .animateTo(_scroll.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 250), curve: Curves.easeOut)
+            .then((_) {
+          // 긴 목록은 끝 위치가 어림값이라 지나칠 수 있다 (빈 화면이 되지 않게 끝으로 맞춘다)
+          if (mounted && _scroll.hasClients && _scroll.offset > _scroll.position.maxScrollExtent) {
+            _scroll.jumpTo(_scroll.position.maxScrollExtent);
+          }
+        });
       }
     });
   }
@@ -172,10 +181,36 @@ class _CounselScreenState extends State<CounselScreen> {
     _pending = _pending.isEmpty ? t : '$_pending\n$t';
     setState(() {
       _preview = _redactor.redact(_pending);
+      _extra = null;
       _step = _Step.confirm;
     });
+    _loadExtra();
     _scrollToEnd();
   }
+
+  Future<void> _loadExtra() async {
+    final r = await _buildRequest(_preview!.text);
+    if (mounted && _step == _Step.confirm) setState(() => _extra = r);
+  }
+
+  /// 자동 가림이 놓친 이름 등을 직접 적으면 이번 상담에서 보내는 모든 글에서 가린다
+  Future<void> _hideMore() async {
+    final word = await showDialog<String>(context: context, builder: (_) => const _HideWordDialog());
+    if (word == null || word.trim().length < 2 || !mounted) return;
+    setState(() {
+      _hidden.add(word.trim());
+      _redactor = Redactor(knownNames: _hidden);
+      _preview = _redactor.redact(_pending);
+    });
+    await _loadExtra();
+  }
+
+  String _extraText(CounselRequest r) => [
+        if (r.history.isNotEmpty) '앞선 대화: ${r.history.map((h) => h.$2).join(' / ')}',
+        if (r.caseSummary.isNotEmpty) '사건 요약: ${r.caseSummary}',
+        if (r.timeline.isNotEmpty) '타임라인: ${r.timeline.map((t) => t.content).join(' / ')}',
+        if (r.evidence.isNotEmpty) '증거 목록: ${r.evidence.map((e) => e.label).join(', ')}',
+      ].join('\n');
 
   Future<CounselRequest> _buildRequest(String message, {bool? notice, String? fraudType}) async {
     String summary = '';
@@ -248,6 +283,8 @@ class _CounselScreenState extends State<CounselScreen> {
 
   void _restart() => setState(() {
         _resumeTitle = null;
+        _hidden.clear();
+        _redactor = Redactor();
         _caseId = null;
         _step = _Step.start;
         _log.clear();
@@ -664,7 +701,7 @@ class _CounselScreenState extends State<CounselScreen> {
           if (_fraudType != null)
             _row('사기 유형', _fraudType!.isEmpty ? '상담사가 분류' : (fraudTypeLabel(_fraudType) ?? '')),
           _row('말씀하신 내용', p.text),
-          if (_caseId != null) _row('같이 보낼 것', '내 사건 기록 (가린 상태)'),
+          if (_extra != null && _extraText(_extra!).isNotEmpty) _row('같이 보낼 것', _extraText(_extra!)),
         ]),
       )),
       _gap(InformationCard(
@@ -689,6 +726,7 @@ class _CounselScreenState extends State<CounselScreen> {
           const SizedBox(height: 6),
           const Text('"확인 맡기기"를 누르면 가려진 글만 외부 AI 서비스로 보내요. 누르기 전에는 보내지 않아요.',
               style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.textSecondary)),
+          TextButton(onPressed: _hideMore, child: const Text('이름 등 더 가리기')),
         ]),
       )),
       const SizedBox(height: 8),
@@ -1245,4 +1283,32 @@ class _CounselScreenState extends State<CounselScreen> {
       pxPush(context, (_) => CaseInputScreen(repo: widget.repo!));
     }
   }
+}
+
+class _HideWordDialog extends StatefulWidget {
+  const _HideWordDialog();
+
+  @override
+  State<_HideWordDialog> createState() => _HideWordDialogState();
+}
+
+class _HideWordDialogState extends State<_HideWordDialog> {
+  final _word = TextEditingController();
+
+  @override
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('더 가릴 말'),
+        content: TextField(
+            controller: _word, autofocus: true, decoration: const InputDecoration(hintText: '이름이나 주소 (2글자 이상)')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('그만두기')),
+          TextButton(onPressed: () => Navigator.pop(context, _word.text), child: const Text('가리기')),
+        ],
+      );
 }

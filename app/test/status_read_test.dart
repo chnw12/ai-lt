@@ -91,6 +91,9 @@ void main() {
     await t.ensureVisible(find.text('결과 찾기'));
     await t.pumpAndSettle();
     await t.tap(find.text('결과 찾기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(sent['text'], isNot(contains('5678')));
     expect(find.text('불기소 처분'), findsOneWidget);
@@ -124,6 +127,9 @@ void main() {
     await t.ensureVisible(find.text('결과 찾기'));
     await t.pumpAndSettle();
     await t.tap(find.text('결과 찾기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(find.text('결과를 찾지 못했어요'), findsOneWidget);
   });

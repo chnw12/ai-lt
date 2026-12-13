@@ -117,6 +117,9 @@ void main() {
     expect(find.textContaining('5678'), findsNothing);
     await t.enterText(find.byType(TextField), '배상명령은 어떻게 해요?');
     await t.tap(find.text('묻기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(body!['stage'], 'trial');
     expect((body!['history'] as List).first['role'], 'assistant');

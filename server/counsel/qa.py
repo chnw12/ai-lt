@@ -162,12 +162,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         max_tokens=2000,
     )
     allowed = " ".join([q, *hist, *(a.title + " " + a.text for a in auth_list)])
+    cut = korean.is_mixed(out.answer, allowed)
     out.answer = korean.drop_mixed_sentences(out.answer, allowed) or \
         "답변 글을 제대로 만들지 못했어요. 같은 질문을 한 번 더 해 주세요."
     out.suggestions = korean.keep_clean(out.suggestions, allowed)
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
     rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
                                  review.pick_articles(auth_list, [c.id for c in checked.citations]))
+    if cut:
+        checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
+        rv = review.mark_incomplete(rv)
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,

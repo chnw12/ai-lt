@@ -196,7 +196,7 @@ def _log_http(r: httpx.Response, label: str, body: dict) -> None:
     log.warning("교차검토 HTTP %s [%s] 보낸글자 %s, 최대출력 %s, 남은토큰 %s/%s, retry-after %s: %s",
                 r.status_code, label, size, body.get("max_tokens"),
                 h.get("x-ratelimit-remaining-tokens", "?"), h.get("x-ratelimit-limit-tokens", "?"),
-                h.get("retry-after", "?"), _err_msg(r).replace("\n", " "))
+                h.get("retry-after", "?"), redact(_err_msg(r))[0].replace("\n", " "))
 
 
 class OpenAICompatReviewer:
@@ -277,7 +277,7 @@ class OpenAICompatReviewer:
                 it.article_id = alias.get(it.article_id.strip(), it.article_id)
             return out
         except Exception:
-            log.warning("교차검토 응답 모양 불일치: %s", (r.text or "")[:200].replace("\n", " "))
+            log.warning("교차검토 응답 모양 불일치 (%s자)", len(r.text or ""))
             raise ReviewUnavailable("검토 AI 응답 모양이 맞지 않았어요") from None
 
 
@@ -378,6 +378,13 @@ def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
         return m.group(0) if any(t.startswith(ref) or ref in t for t in titles) else "관련 법령"
 
     return _ARTICLE_REF.sub(repl, text)
+
+
+def mark_incomplete(r: ReviewResult) -> ReviewResult:
+    """답에서 글을 뺐으면 남은 글만 본 "통과"를 통과로 보이지 않는다."""
+    if r.status != "passed":
+        return r
+    return ReviewResult(status="pending", reviewer=r.reviewer, reason="외국어가 섞여 뺀 글이 있어 전체를 확인하지 못했어요")
 
 
 async def run_review(reviewer, question: str, sentences: list[str], auths: list[Authority]) -> ReviewResult:

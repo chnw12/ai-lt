@@ -5,6 +5,7 @@ import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
 import '../docs/doc_templates.dart';
 import '../docs/draft_store.dart';
+import '../widgets/send_preview.dart';
 import '../guide/guide_api.dart';
 import '../summary/pdf_export.dart';
 import '../theme/app_colors.dart';
@@ -182,29 +183,16 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
       setState(() => _aiNote = '보낼 내용이 없어요. 상담에서 이야기하거나 사건 기록을 먼저 적어 주세요.');
       return;
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AI에 이렇게 보낼게요'),
-        content: SingleChildScrollView(
-          child: Text(
-              '${facts.map((f) => '· $f').join('\n')}\n\n연락처·계좌·사건번호는 ■■■ 로 가렸어요. 위 글에 이름이 있으면 보내지 말아 주세요.',
-              style: const TextStyle(fontSize: 13, height: 1.5)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('그만두기')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('보내기')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    final shown = await confirmSend(context, facts.map((f) => f.replaceAll('\n', ' ')).join('\n'));
+    if (shown == null || !mounted) return;
+    final sending = shown.split('\n').where((x) => x.trim().isNotEmpty).take(40).toList();
     setState(() {
       _aiBusy = true;
       _aiNote = null;
     });
     try {
       final res = await (widget.api ?? GuideApi())
-          .draft(_doc.name, facts, amount: widget.facts.amount);
+          .draft(_doc.name, sending, amount: widget.facts.amount);
       final paras = _paras;
       final headN = _doc == DocKind.statement ? 2 : 3;
       final head = paras.take(headN).map((p) => p.plain);

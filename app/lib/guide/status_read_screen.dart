@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
+import '../widgets/send_preview.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../theme/app_colors.dart';
@@ -99,7 +100,9 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
   Future<void> _read() async {
     final text = _input.text.trim();
     if (text.isEmpty || _loading) return;
-    final masked = Redactor().redact(text).text; // 원본은 기기 안에만 남는다
+    // 원본은 기기 안에만 남는다. 보낼 글을 먼저 보여 준다.
+    final masked = await confirmSend(context, Redactor().redact(text).text);
+    if (masked == null || !mounted) return;
     setState(() {
       _loading = true;
       _error = null;

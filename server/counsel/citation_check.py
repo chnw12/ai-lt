@@ -65,7 +65,8 @@ def check(
             or not value
             or not re.search(r"\d", value)
             or not sentence
-            or _norm(value) not in _norm(sentence)
+            # 조문 글자 그대로. 숫자 중간부터 맞는 것(13일 안의 "3일")은 안 됨
+            or not re.search(r"(?<![\d,])" + r"\s*".join(map(re.escape, _norm(value))), sentence)
             or _norm(sentence) not in _norm(a.text)
             or _AGENCY_SUBJECT.search(sentence)
         ):

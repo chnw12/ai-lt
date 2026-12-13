@@ -152,6 +152,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         intake.event_type = "말씀하신 상황"
     if korean.is_mixed(intake.sub_label, said):
         intake.sub_label = ""
+    tips_cut = korean.is_mixed(" ".join(intake.sub_tips), said)
     intake.sub_tips = korean.keep_clean(intake.sub_tips, said)
     steps.append(AgentStep(name="접수 정리", did=f"'{intake.event_type}'(으)로 정리"))
 
@@ -221,6 +222,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
 
     # 외국어가 섞인 문장은 뺀다 (다시 부르지 않는다). 조문 원문 인용은 건드리지 않는다.
     allowed = " ".join([said, *(a.title + " " + a.text for a in auth_list)])
+    cut = tips_cut or korean.is_mixed(" ".join([draft.reply, *draft.todo, *draft.questions]), allowed)
     draft.reply = korean.drop_mixed_sentences(draft.reply, allowed) or \
         "답변 글을 제대로 만들지 못했어요. 아래 할 일과 도움받을 곳을 먼저 확인해 주세요."
     draft.todo = korean.keep_clean(draft.todo, allowed)
@@ -261,6 +263,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         review.split_sentences(checked.reply, checked.todo),
         review.pick_articles(auth_list, [c.id for c in checked.citations]),
     )
+    if cut:
+        checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
+        rv = review.mark_incomplete(rv)
     if rv.status != "off":
         did, st = review.step_text(rv)
         steps.append(AgentStep(name="교차검토", did=did, status=st))
