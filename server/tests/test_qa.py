@@ -54,7 +54,7 @@ def test_off_topic_skips_second_ai_call():
 
 def test_my_case_points_to_counsel():
     body = make(FakeLLM(scope="my_case")).post("/ask", json={"question": "제 사건 이길 수 있어요?"}).json()
-    assert "상담 시작하기" in body["answer"]
+    assert "새로운 사건 상담하기" in body["answer"]
 
 
 def test_limits():

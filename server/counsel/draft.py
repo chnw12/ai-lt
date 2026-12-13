@@ -15,7 +15,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check
+from . import citation_check, korean
+from .korean import KOREAN_ONLY
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .redact import redact
 from .router import get_llm
@@ -52,7 +53,7 @@ SYSTEM = """너는 사기 피해자가 직접 내는 서류의 본문 초안을 
 2. 모르는 내용이 꼭 필요하면 [  ] 처럼 대괄호 빈칸으로 남긴다.
 3. 사람 이름, 사건번호, 법 조문 번호는 쓰지 않는다. ■■■ 로 가려진 곳은 그대로 둔다.
 4. 합니다체. 한 문장에 한 가지. 날짜순. 과장하거나 상대를 욕하지 않는다.
-5. 본문 문단만 3~6개. 제목, 받는 사람, 날짜, 서명 줄은 앱이 붙이니 쓰지 마라."""
+5. 본문 문단만 3~6개. 제목, 받는 사람, 날짜, 서명 줄은 앱이 붙이니 쓰지 마라.""" + KOREAN_ONLY
 
 _NUM = re.compile(r"\d[\d,]*")
 
@@ -103,6 +104,9 @@ async def draft(req: DraftRequest, llm: StructuredLLM = Depends(get_llm)) -> Dra
         raise HTTPException(status_code=502, detail="AI 가 이번 초안을 만들지 않았어요. 기기 안 초안을 그대로 써 주세요.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"초안을 다듬는 중 문제가 생겼어요 ({type(e).__name__})") from None
+    # 외국어가 섞이면 서류에는 쓰지 않는다. 일부만 빼면 사실이 빠지므로 통째로 기기 안 초안을 쓰게 한다.
+    if any(korean.is_mixed(p, user) for p in out.paragraphs):
+        raise HTTPException(status_code=502, detail="다듬은 글에 외국어가 섞여 쓰지 않았어요. 기기 안 초안을 그대로 써 주세요.")
     paragraphs, fixed = guard([redact(p)[0] for p in out.paragraphs], user)
     notes = ["보낸 내용에 없던 숫자는 [확인 필요]로 바꿨어요. 직접 확인해 채워 주세요."] if fixed else []
     return DraftResponse(paragraphs=paragraphs, fixed=fixed, notes=notes)

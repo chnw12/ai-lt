@@ -238,7 +238,8 @@ def test_request_stays_small_for_groq_free_tpm(monkeypatch):
 
     def handler(req):
         sent.append(json.loads(req.content))
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"checks":[]}'}}]})
+        ok = [{"n": i, "basis": "", "verdict": "ok", "error_type": "none", "fix": ""} for i in range(1, 9)]
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"checks": ok})}}]})
 
     _mock(monkeypatch, handler)
     long_auths = [Authority(id=f"law:{'긴법령이름' * 8}:제{i}조", title=f"긴법령이름 제{i}조(제목)", text="조문 내용입니다. " * 200)

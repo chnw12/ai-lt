@@ -29,6 +29,7 @@ import httpx
 from pydantic import BaseModel
 
 from .citation_check import _ARTICLE_REF, _norm
+from .korean import KOREAN_ONLY, is_mixed
 from .law_source import Authority
 from .redact import redact
 from .schemas import ReviewNote, ReviewResult
@@ -100,7 +101,7 @@ checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마�
   overclaim: 처벌·피해금 회수 같은 결과를 단정·과장
   other: 그 밖에 사실과 다름
   확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
-- fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
+- fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지.""" + KOREAN_ONLY
 
 
 class Reviewer(Protocol):
@@ -266,7 +267,11 @@ class OpenAICompatReviewer:
             content = _THINK.sub("", content).strip()
             if content.startswith("```"):
                 content = content.strip("`").removeprefix("json").strip()
-            out = _CheckOut.model_validate_json(content).to_review()
+            parsed = _CheckOut.model_validate_json(content)
+            out = parsed.to_review()
+            # 문장을 다 판정하지 않았는데 지적도 없으면 "통과"가 아니다
+            if not out.issues and {c.n for c in parsed.checks} < set(range(1, len(sentences) + 1)):
+                raise ValueError("incomplete")
             for it in out.issues:  # A1 → 진짜 조문 id
                 it.article_id = alias.get(it.article_id.strip(), it.article_id)
             return out
@@ -389,7 +394,8 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         art = by_id.get(it.article_id.strip()) if it.article_id else None
         grounded = art is not None or (not it.article_id.strip() and it.error_type in _NO_ARTICLE_OK)
         fix = _strip_unknown_refs(redact(it.fix)[0].strip(), auths)
-        if _LATIN_WORD.search(fix):  # 엉뚱한 외국어·시스템 이름이 섞인 고친 문장은 버린다
+        # 엉뚱한 외국어·시스템 이름이 섞인 고친 문장은 버린다 (지적 자체는 남긴다)
+        if _LATIN_WORD.search(fix) or is_mixed(fix, " ".join([sentences[it.n - 1], *(a.text + a.title for a in auths)])):
             fix = ""
         notes.append(ReviewNote(
             sentence=sentences[it.n - 1],
@@ -401,6 +407,8 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
             status="confirmed" if grounded else "pending",
         ))
     if not notes:
+        if out.issues:  # 지적은 왔는데 어느 문장인지 알 수 없으면 "통과"로 하지 않는다
+            return ReviewResult(status="pending", reviewer=reviewer.name, reason="검토 AI 응답 모양이 맞지 않았어요")
         return ReviewResult(status="passed", reviewer=reviewer.name)
     return ReviewResult(status="flagged", reviewer=reviewer.name, notes=notes)
 

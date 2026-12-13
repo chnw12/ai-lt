@@ -11,7 +11,8 @@ import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types, review
+from . import citation_check, fraud_types, korean, review
+from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource
 from .llm import StructuredLLM
 from .redact import redact
@@ -93,7 +94,7 @@ search_queries 에는 확인해 볼 조문을 "법령명 제N조" 형태로만 �
 fraud_type 은 입력의 '유형 목록' 키 중 하나. 어디에도 안 맞으면 other 로 하고 sub_label·sub_tips 를 채운다.
 summary 에는 '앞선 대화'에서 사용자가 이미 한 일(예: 배상명령 신청함)과 사용자가 묻는 것(예: 상대가 돈을 안 주면)을 꼭 적는다.
 사용자가 돈을 안 주는 상대에 대한 다음 절차를 물으면 search_queries 에 "소송촉진 등에 관한 특례법 제34조", "민사집행법 제24조"를 포함한다.
-확실하지 않으면 비워라. 실제로 있는 조문인지는 서버가 법제처에서 확인한다."""
+확실하지 않으면 비워라. 실제로 있는 조문인지는 서버가 법제처에서 확인한다.""" + KOREAN_ONLY
 
 DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성' 담당 상담사다. 쉬운 한국어, 존댓말, 짧게.
 규칙:
@@ -110,7 +111,7 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
    상대가 돈을 안 줄 때(강제집행)는 reply 에 "화면의 '상대가 돈을 안 줄 때' 안내 버튼에서 단계별 절차와 조문을 볼 수 있어요"라고 덧붙인다.
 8. 사용자가 이미 아는 날짜·일정을 '확인하기'로 todo 에 넣지 마라. 이미 했다고 한 일은 todo 에 다시 넣지 말고 그 다음 단계를 쓴다.
 9. '앞선 대화'에 이미 안내한 할 일이 있고 사용자가 그걸 했다고 말하면, 같은 할 일을 다시 쓰지 말고
-   "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다."""
+   "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다.""" + KOREAN_ONLY
 
 
 def _authorities_block(auths: list[Authority]) -> str:
@@ -146,6 +147,12 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         ensure_ascii=False,
     )
     intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
+    said = " ".join([message, summary_in, *(t for _, t in history)])  # 사용자가 쓴 외국 글자는 허용
+    if korean.is_mixed(intake.event_type, said):
+        intake.event_type = "말씀하신 상황"
+    if korean.is_mixed(intake.sub_label, said):
+        intake.sub_label = ""
+    intake.sub_tips = korean.keep_clean(intake.sub_tips, said)
     steps.append(AgentStep(name="접수 정리", did=f"'{intake.event_type}'(으)로 정리"))
 
     ftype = fraud_types.normalize(req.fraud_type or intake.fraud_type)
@@ -211,6 +218,16 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     )
     draft = await llm.ask(DRAFT_SYSTEM, draft_input, DraftOut, max_tokens=4000)
     steps.append(AgentStep(name="대응안 작성", did="지금 할 일과 기한 후보 작성"))
+
+    # 외국어가 섞인 문장은 뺀다 (다시 부르지 않는다). 조문 원문 인용은 건드리지 않는다.
+    allowed = " ".join([said, *(a.title + " " + a.text for a in auth_list)])
+    draft.reply = korean.drop_mixed_sentences(draft.reply, allowed) or \
+        "답변 글을 제대로 만들지 못했어요. 아래 할 일과 도움받을 곳을 먼저 확인해 주세요."
+    draft.todo = korean.keep_clean(draft.todo, allowed)
+    draft.questions = korean.keep_clean(draft.questions, allowed)
+    for d in draft.deadlines:
+        if korean.is_mixed(d.name, allowed):
+            d.name = "기한"
 
     # 5) 인용 확인 (규칙)
     checked = citation_check.check(
