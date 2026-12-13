@@ -5,15 +5,19 @@ import '../widgets/info_widgets.dart';
 
 /// 검증 상태 네 가지. 값: done(완료) partial(일부 확인) failed(확인 실패) held(검토 보류) none(해당 없음)
 class Verification {
-  const Verification(this.law, this.lawCount, this.citation, this.review, this.overall);
+  const Verification(this.law, this.lawCount, this.citation, this.review, this.overall,
+      {this.failedQueries = const [], this.note = ''});
   final String law, citation, review, overall;
+  final List<String> failedQueries; // 다시 조회할 수 있는 조문 (연결 실패)
+  final String note;
   final int lawCount;
 
   /// 옛 서버(상태를 안 보냄)면 근거 수로만 판단한다: 근거 0개면 "완료"라고 하지 않는다
   factory Verification.from(Object? j, {required int citations, String? reviewStatus}) {
     if (j is Map<String, dynamic>) {
       return Verification(j['law'] as String? ?? 'none', j['law_count'] as int? ?? 0,
-          j['citation'] as String? ?? 'none', j['review'] as String? ?? 'none', j['overall'] as String? ?? 'none');
+          j['citation'] as String? ?? 'none', j['review'] as String? ?? 'none', j['overall'] as String? ?? 'none',
+          failedQueries: [...?(j['failed_queries'] as List?)?.cast<String>()], note: j['note'] as String? ?? '');
     }
     final review = switch (reviewStatus) { 'passed' => 'done', 'flagged' => 'partial', 'pending' => 'held', _ => 'none' };
     final has = citations > 0;
@@ -68,8 +72,15 @@ class VerificationBox extends StatelessWidget {
             const SizedBox(height: 6),
             const Text('현재 법령 정보를 확인하지 못했어요. 기한과 법률 근거는 다시 확인해 주세요.',
                 style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.warningText)),
-            if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('법령 다시 확인하기')),
+            if (onRetry != null && v.failedQueries.isNotEmpty)
+              TextButton(onPressed: onRetry, child: const Text('법령 다시 확인하기')),
           ],
+          if (v.note.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(v.note,
+                  style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.warningText)),
+            ),
         ]),
       );
 }

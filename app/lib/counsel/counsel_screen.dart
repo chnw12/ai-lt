@@ -451,13 +451,14 @@ class _CounselScreenState extends State<CounselScreen> {
     }
   }
 
-  /// 법령 조회가 덜 됐을 때 같은 이야기를 다시 확인한다 (사용자가 눌렀을 때만)
+  /// 연결 실패로 못 받은 법령만 다시 조회한다. 답과 AI 검토는 그대로 둔다 (AI 재호출 없음).
   Future<void> _retryLaw() async {
-    if (_reanalyzing || _sentText.isEmpty) return;
+    final answer = _answer;
+    if (_reanalyzing || answer == null) return;
     setState(() => _reanalyzing = true);
     try {
-      final ans = await _api.ask(await _buildRequest(_sentText, notice: _answeredNotice));
-      if (mounted) setState(() => _answer = ans);
+      final (articles, v) = await (widget.guideApi ?? GuideApi()).recheckLaws(answer.verification);
+      if (mounted && identical(_answer, answer)) setState(() => _answer = answer.rechecked(articles, v));
     } on CounselApiException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

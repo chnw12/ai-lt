@@ -113,6 +113,25 @@ class CounselAnswer {
   Verification get verification =>
       Verification.from(rawVerification, citations: citations.length, reviewStatus: review?.status);
 
+  /// 다시 조회한 법령을 더하고 상태만 바꾼다 (답 글은 그대로)
+  CounselAnswer rechecked(List<(String, String)> articles, Object verification) => CounselAnswer(
+        stageLabel: stageLabel,
+        reply: reply,
+        todo: todo,
+        deadlines: deadlines,
+        citations: [...citations, for (final (t, q) in articles) Citation('(다시 확인) $t', q, null)],
+        questions: questions,
+        docHint: docHint,
+        howMade: howMade,
+        disclaimer: disclaimer,
+        fraudLabel: fraudLabel,
+        typeTips: typeTips,
+        typeHelp: typeHelp,
+        tipsByAi: tipsByAi,
+        review: review,
+        rawVerification: verification,
+      );
+
   factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
         stageLabel: j['stage_label'] as String,
         reply: j['reply'] as String,

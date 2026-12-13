@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from counsel import counsel_router, draft_router, evidence_router, followup_router, qa_router, status_router
+from counsel import counsel_router, draft_router, evidence_router, followup_router, qa_router, recheck_router, status_router
 from counsel.law_source import make_law_source
 from counsel.llm import make_llm
 from counsel.review import make_reviewer
@@ -52,6 +52,7 @@ async def health() -> dict:
 
 
 app.include_router(counsel_router)
+app.include_router(recheck_router)  # 실패한 법령만 다시 조회 (AI 없음)
 app.include_router(followup_router)  # 5주차: 결과별 후속 안내
 app.include_router(qa_router)  # 5주차: 일반 법률 질문
 app.include_router(draft_router)  # 5주차: 서류 초안 AI 다듬기

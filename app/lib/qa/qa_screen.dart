@@ -117,7 +117,20 @@ class _QaScreenState extends State<QaScreen> {
     }
   }
 
-  void _retryLaw() => _send(_lastQuestion!);
+  /// 못 받은 법령만 다시 조회한다 (AI 재호출 없음). 답 글은 그대로, 상태만 바뀐다.
+  Future<void> _retryLaw(_Turn turn) async {
+    final a = turn.ans!;
+    setState(() => _busy = true);
+    try {
+      final (articles, v) = await _api.recheckLaws(a.verification);
+      final i = _turns.indexOf(turn);
+      if (mounted && i >= 0) setState(() => _turns[i] = _Turn.bot(a.rechecked(articles, v)));
+    } on CounselApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scroll.hasClients) {
@@ -244,7 +257,7 @@ class _QaScreenState extends State<QaScreen> {
         if (a != null && a.verification.overall != 'none')
           Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: VerificationBox(a.verification, onRetry: _busy || _lastQuestion == null ? null : _retryLaw)),
+              child: VerificationBox(a.verification, onRetry: _busy ? null : () => _retryLaw(t))),
         // 고칠 문장이 있을 때만 검토 글을 편다 ("문제 없음" 문구는 위 상태 칸이 대신한다)
         if (a?.review?.status == 'flagged')
           Padding(padding: const EdgeInsets.only(top: 6), child: ReviewBox(a!.review!)),

@@ -160,3 +160,98 @@ def test_deadline_sentences_kept_only_when_in_source():
     art = Authority(id="law:가상법:제1조", title="가상법 제1조", text="통지받은 날부터 30일 이내에 신청한다.")
     out = verify.drop_unbacked_deadlines("30일 이내에 하세요. 3일 안에 하세요. 증거를 모으세요.", [art])
     assert out == "30일 이내에 하세요. 증거를 모으세요."
+
+
+# ---- 병렬 조회·전체 제한·재조회 (12/13) ----
+
+THREE = [Authority(id=f"law:가상법:제{i}조", title=f"가상법 제{i}조", text=f"가상 조문 {i}") for i in (1, 2, 3)]
+QS = ["가상법 제1조", "가상법 제2조", "가상법 제3조"]
+
+
+class Slow(StaticLawSource):
+    def __init__(self, hang=(), delay=0.05):
+        super().__init__(THREE)
+        self.hang, self.delay, self.calls, self.cancelled = set(hang), delay, [], []
+
+    async def search(self, query, limit=3):
+        self.calls.append(query)
+        try:
+            await asyncio.sleep(60 if query in self.hang else self.delay)
+        except asyncio.CancelledError:
+            self.cancelled.append(query)
+            raise
+        return await super().search(query, limit)
+
+
+@pytest.mark.parametrize("hang", [(), (QS[0],), (QS[1],), (QS[0], QS[2]), tuple(QS)])
+def test_one_slow_article_does_not_block_the_others(monkeypatch, hang):
+    monkeypatch.setattr(pipeline, "LOOKUP_BUDGET_SEC", 0.4)
+    src = Slow(hang)
+
+    async def run():
+        t = asyncio.get_running_loop().time()
+        r = await pipeline.lookup(src, QS + [QS[0]], 1)
+        return r, asyncio.get_running_loop().time() - t
+
+    (auths, failed), took = asyncio.run(run())
+    assert [a.title for a in auths.values()] == [a.title for q, a in zip(QS, THREE) if q not in hang]  # 순서 유지
+    assert failed == [q for q in QS if q in hang] and src.cancelled == failed
+    assert src.calls == QS and took < 1.0  # 중복 제거, 동시에
+
+
+def test_cancelled_request_cancels_lookups():
+    src = Slow(tuple(QS))
+
+    async def run():
+        task = asyncio.create_task(pipeline.lookup(src, QS, 1))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert sorted(src.cancelled) == QS
+
+
+def test_at_most_three_requests_at_once_and_same_law_downloaded_once():
+    now, peak, paths = [0], [0], []
+
+    async def handler(req):
+        now[0] += 1
+        peak[0] = max(peak[0], now[0])
+        await asyncio.sleep(0.02)
+        now[0] -= 1
+        paths.append(req.url.path)
+        if "lawSearch" in req.url.path:
+            n = req.url.params["query"]
+            return httpx.Response(200, json={"LawSearch": {"law": [{"법령명한글": n, "법령일련번호": n}]}})
+        return httpx.Response(200, json=BODY)
+
+    src = LawGoKrSource("k", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    qs = [f"{n}법 제347조" for n in "가나다라마"] + ["가법 제1조"]
+    asyncio.run(pipeline.lookup(src, qs, 1))
+    assert peak[0] == 3 and len(paths) == 10  # 법 5개 × (검색 1 + 본문 1)
+
+
+def recheck_client(laws):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from counsel import recheck_router
+    from counsel.router import get_law_source
+
+    app = FastAPI()
+    app.include_router(recheck_router)
+    app.dependency_overrides[get_law_source] = lambda: laws
+    return TestClient(app)
+
+
+def test_recheck_looks_up_only_failed_and_never_says_done():
+    src = Slow()
+    body = recheck_client(src).post("/laws/recheck", json={
+        "queries": [QS[1], "아무 말 010-1234-5678"], "law_count": 2, "citation": "done", "review": "done"}).json()
+    assert src.calls == [QS[1]]  # 조문 모양이 아닌 글은 보내지 않는다
+    v = body["verification"]
+    assert (v["law"], v["law_count"], v["overall"]) == ("done", 3, "partial") and body["note"]
+    body = recheck_client(Flaky([], lambda q: True)).post("/laws/recheck", json={"queries": QS[:1]}).json()
+    assert body["verification"]["overall"] == "held" and body["verification"]["failed_queries"] == QS[:1]

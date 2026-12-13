@@ -94,6 +94,7 @@ class Verification(BaseModel):
     citation: Check = "none"
     review: Check = "none"
     overall: Check = "none"
+    failed_queries: list[str] = []  # 연결 실패로 못 받은 조문 (법령 이름·번호만). 이것만 다시 조회할 수 있다
 
 
 class CounselResponse(BaseModel):

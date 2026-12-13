@@ -115,22 +115,34 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
    "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다.""" + KOREAN_ONLY
 
 
-LOOKUP_BUDGET_SEC = 40.0  # 법령 조회 전체에 쓰는 시간
+LOOKUP_BUDGET_SEC = 15.0  # 법령 조회 전체(재시도 대기 포함)에 쓰는 시간
 
 
 async def lookup(laws: LawSource, queries: list[str], limit: int) -> tuple[dict[str, Authority], list[str]]:
-    """(받은 조문, 조회에 실패한 검색어). 조문이 없는 것은 실패로 치지 않는다. 조회 실패를 AI 기억으로 대신하지 않는다."""
+    """조문을 동시에 조회한다 → (받은 조문(검색어 순서), 조회에 실패한 검색어).
+
+    하나가 실패하거나 늦어도 다른 것은 그대로 받는다. 전체 제한이 되면 받은 것만 쓰고 남은 조회는 취소한다.
+    조문이 없는 것은 실패로 치지 않는다. 조회 실패를 AI 기억으로 대신하지 않는다."""
+    tasks = {q: asyncio.create_task(laws.search(q, limit=limit)) for q in dict.fromkeys(queries)}
+    try:
+        if tasks:
+            await asyncio.wait(tasks.values(), timeout=LOOKUP_BUDGET_SEC)
+    finally:  # 시간이 다 됐거나 요청이 취소돼도 남은 조회를 정리한다
+        for t in tasks.values():
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
     auths: dict[str, Authority] = {}
     failed: list[str] = []
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + LOOKUP_BUDGET_SEC
-    for q in queries:
-        try:
-            for a in await asyncio.wait_for(laws.search(q, limit=limit), max(deadline - loop.time(), 0.01)):
-                auths.setdefault(a.id, a)
-        except Exception as e:
+    for q, t in tasks.items():
+        e = None if t.cancelled() else t.exception()
+        if t.cancelled() or e is not None:
             failed.append(q)
-            log.warning("상담 조회 오류: %s → %s %s", q, type(e).__name__, getattr(e, "kind", ""))
+            log.warning("상담 조회 오류: %s → %s %s", q,
+                        "전체 시간 제한" if e is None else type(e).__name__, getattr(e, "kind", ""))
+            continue
+        for a in t.result():
+            auths.setdefault(a.id, a)
     return auths, failed
 
 
@@ -278,6 +290,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     )
     v = verify.verify(len(queries), len(auth_list), len(failed) + len(not_found),
                       len(checked.citations), checked.removed, rv)
+    v.failed_queries = failed
     if v.law != "done":  # 원문을 다 못 받았으면 확인 안 된 기한을 말하지 않는다
         checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
         checked.todo = [t for t in checked.todo if verify.drop_unbacked_deadlines(t, auth_list)]

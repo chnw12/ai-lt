@@ -140,7 +140,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
             log.warning("질문 채팅 조문 없음: %s", x)
             missing += 1
     # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
-    if not auths and hasattr(laws, "search_topic"):
+    if not auths and not failed and hasattr(laws, "search_topic"):  # 연결이 안 되면 더 찾지 않는다
         for law, kws in topic_searches(q):
             try:
                 found = await laws.search_topic(law, kws, limit=3)
@@ -170,6 +170,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     needs_law = bool(asked) or bool(topic_searches(q))
     v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
                       len(checked.citations), checked.removed, rv)
+    v.failed_queries = failed
     if needs_law and v.law != "done":
         checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
     if not needs_law and not auth_list:  # 대조할 것이 없는 일반 안내는 '해당 없음'

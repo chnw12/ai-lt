@@ -89,6 +89,16 @@ class QaAnswer {
   final String disclaimer;
   final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
 
+  /// 다시 조회한 법령을 더하고 상태만 바꾼다 (답 글은 그대로)
+  QaAnswer rechecked(List<(String, String)> articles, Object verification) => QaAnswer(
+      answer,
+      [...citations, for (final (t, q) in articles) Citation('(다시 확인) $t', q, null)],
+      suggestions,
+      scope,
+      disclaimer,
+      review,
+      verification);
+
   factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
         j['answer'] as String,
         [
@@ -197,6 +207,16 @@ class GuideApi {
   Future<EvidenceRead> readEvidence(String text) async {
     final j = await _post('/evidence/read', {'text': text});
     return EvidenceRead(j['label'] as String, j['note'] as String, j['usable'] as bool);
+  }
+
+  /// 실패한 법령만 다시 조회 (AI 를 부르지 않는다). 돌려주는 것: 새 조문, 새 상태(note 포함)
+  Future<(List<(String, String)>, Map<String, dynamic>)> recheckLaws(Verification v) async {
+    final j = await _post('/laws/recheck',
+        {'queries': v.failedQueries, 'law_count': v.lawCount, 'citation': v.citation, 'review': v.review});
+    return (
+      [for (final a in j['articles'] as List) (a['title'] as String, a['quote'] as String)],
+      {...j['verification'] as Map<String, dynamic>, 'note': j['note']},
+    );
   }
 
   /// facts 는 이미 가린 사실 한 줄씩

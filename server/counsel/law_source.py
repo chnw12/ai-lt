@@ -63,8 +63,10 @@ class LawLookupError(RuntimeError):
         self.kind = kind
 
 
-RETRY_WAITS = (0.5, 1.5)  # 일시 오류만 두 번 더
-ATTEMPT_TIMEOUT = 15.0  # 12/13 서버 로그: 형법 조회가 ReadTimeout. 예전(15초)보다 짧게 잡지 않는다
+# 평소 조회는 1초 안(서버 측정 평균 0.46초, 최장 0.79초). 시도 4초 × 3번 + 대기 1.5초 = 13.5초 < 전체 15초
+RETRY_WAITS = (0.5, 1.0)  # 일시 오류만 두 번 더
+ATTEMPT_TIMEOUT = 4.0
+MAX_CONCURRENT = 3  # 법제처에 동시에 보내는 요청 수 (모든 사용자 합쳐)
 CACHE_SECONDS = 6 * 3600
 _KST = timezone(timedelta(hours=9))
 
@@ -187,6 +189,7 @@ class LawGoKrSource:
         self._client = client or httpx.AsyncClient(timeout=ATTEMPT_TIMEOUT)  # 서버가 뜨는 동안 하나를 계속 쓴다
         self._mst_cache = _Cache()
         self._locks: dict[str, asyncio.Lock] = {}
+        self._slots = asyncio.Semaphore(MAX_CONCURRENT)
         self._official: dict[str, str] = {}  # 찾는 이름 → 법제처가 돌려준 정식 이름 (화면·인용에는 이 이름을 쓴다)
         self._law_cache = _Cache()
         self._info: dict[str, dict] = {}  # MST → 기본정보(시행일자 등). 점검 도구용
@@ -198,7 +201,9 @@ class LawGoKrSource:
         for n in range(1, attempts + 1):
             started, status, retry = time.monotonic(), "-", True
             try:
-                r = await self._client.get(f"{self.BASE}/{path}", params=params)
+                async with self._slots:
+                    r = await asyncio.wait_for(
+                        self._client.get(f"{self.BASE}/{path}", params=params), ATTEMPT_TIMEOUT)
                 status = r.status_code
                 if r.status_code == 429:
                     kind = "rate_limit"
@@ -215,7 +220,7 @@ class LawGoKrSource:
                     if isinstance(doc, dict):
                         return doc
                     kind = "parse"  # 200 인데 안내 페이지·오류 글이 오는 경우
-            except httpx.TimeoutException:
+            except (httpx.TimeoutException, asyncio.TimeoutError):
                 kind = "timeout"
             except httpx.TransportError:
                 kind = "network"
@@ -240,6 +245,10 @@ class LawGoKrSource:
         return out
 
     async def _find_mst(self, law_name: str) -> str | None:
+        async with self._locks.setdefault("이름:" + law_name, asyncio.Lock()):  # 같은 법 이름은 한 번만 검색
+            return await self._find_mst_once(law_name)
+
+    async def _find_mst_once(self, law_name: str) -> str | None:
         """법령 이름이 같은 현행 법령의 일련번호.
         "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다.
         정확히 같은 이름이 없으면(띄어쓰기·'피해 방지' 같은 표기 차이) 가장 비슷한 이름을 쓴다(시행령·시행규칙 제외)."""
