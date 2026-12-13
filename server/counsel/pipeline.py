@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import citation_check, fraud_types, korean, review
 from .korean import KOREAN_ONLY
-from .law_source import Authority, LawSource
+from .law_source import Authority, LawSource, normalize_query
 from .llm import StructuredLLM
 from .redact import redact
 from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse
@@ -47,7 +47,7 @@ STAGE_GUIDE = {
     "beforeReport": "아직 신고·고소 전이다. 피해금이 계좌에 있을 때 급한 것(지급정지 신고, 증거 보존)을 먼저, 그다음 고소장·신고 방법을 안내한다.",
     "police": "경찰 수사 중이다. 수사에 협조하는 방법(추가 증거 내기, 진행 확인)과 결정이 나왔을 때 다음 선택(이의신청 등)을 안내한다. 이미 한 신고는 다시 하라고 하지 않는다.",
     "prosecution": "검찰 단계다. 검사의 처분(기소·불기소)에 따라 갈리는 다음 절차(항고, 재정신청, 재판 준비)를 안내하고, 기한이 짧은 것을 먼저 말한다.",
-    "trial": "재판 중이다. 피해자가 재판에서 할 수 있는 일(배상명령 신청, 피해자 진술, 탄원서)을 먼저 안내한다. 이미 끝난 수사 절차는 되풀이하지 않는다.",
+    "trial": "재판 중이다. 피해자가 재판에서 할 수 있는 일(배상명령 신청, 피해자 진술, 탄원서)을 먼저 안내한다. 배상명령은 '배상명령 신청서를 써서 내는 것'을 추천 방법으로 먼저 설명하고(앱의 서류 작성에서 신청서 초안을 만들 수 있다고 알려 준다), 증인 등으로 법정에 나갔을 때 말로 신청하는 방법은 조문에 있을 때만 부가 설명으로 한 문장 덧붙인다. 이미 끝난 수사 절차는 되풀이하지 않는다.",
     "afterVerdict": "판결이 난 뒤다. 판결문 확인, 상대가 돈을 안 줄 때(강제집행) 같은 이후 절차를 직접 단계별로 안내한다. 수사·고소 절차는 꺼내지 않는다.",
 }
 
@@ -178,7 +178,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     type_q = fraud_types.TYPE_QUERIES.get(ftype, []) if early else []
     for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + type_q + intake.search_queries:
         q = redact(q)[0].strip()
-        q = RENAMED.get(q, q)
+        q = normalize_query(RENAMED.get(q, q))
         if q and "■" not in q and q not in queries:
             queries.append(q)
     queries = queries[:7]

@@ -94,6 +94,15 @@ def parse_ref(query: str) -> tuple[str, int, int | None] | None:
     return law, int(m.group("no")), (int(m.group("sub")) if m.group("sub") else None)
 
 
+def normalize_query(query: str) -> str:
+    """"법령명 제N조" 를 정식 법령 이름으로 바꾼다. 줄임말·옛 이름으로 찾아도 결과 id 와 같은 글자가 되게."""
+    ref = parse_ref(query)
+    if ref is None:
+        return query.strip()
+    law, no, sub = ref
+    return f"{law} {article_label(no, sub)}"
+
+
 def article_label(no: int, sub: int | None) -> str:
     return f"제{no}조" + (f"의{sub}" if sub else "")
 
