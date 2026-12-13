@@ -115,7 +115,7 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
    "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다.""" + KOREAN_ONLY
 
 
-LOOKUP_BUDGET_SEC = 30.0  # 법령 조회 전체에 쓰는 시간
+LOOKUP_BUDGET_SEC = 40.0  # 법령 조회 전체에 쓰는 시간
 
 
 async def lookup(laws: LawSource, queries: list[str], limit: int) -> tuple[dict[str, Authority], list[str]]:

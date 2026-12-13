@@ -64,7 +64,7 @@ class LawLookupError(RuntimeError):
 
 
 RETRY_WAITS = (0.5, 1.5)  # 일시 오류만 두 번 더
-ATTEMPT_TIMEOUT = 10.0
+ATTEMPT_TIMEOUT = 15.0  # 12/13 서버 로그: 형법 조회가 ReadTimeout. 예전(15초)보다 짧게 잡지 않는다
 CACHE_SECONDS = 6 * 3600
 _KST = timezone(timedelta(hours=9))
 
