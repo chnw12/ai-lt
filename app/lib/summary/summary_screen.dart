@@ -68,7 +68,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
       final bytes = await buildPdf(
         font: await loadPdfFont(),
         title: '상담 요약',
-        subtitle: '만든 날 ${DateTime.now().toString().substring(0, 16)} · 이름·번호·계좌는 가린 채로 담았어요',
+        subtitle: '만든 날 ${DateTime.now().toString().substring(0, 16)} · 번호·계좌는 가렸어요. 이름은 확인해 주세요',
         sections: sections,
         footer: 'AI 변호인단 · 절차 정보 안내이며 법률 자문이 아닙니다',
       );

@@ -188,7 +188,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         title: const Text('AI에 이렇게 보낼게요'),
         content: SingleChildScrollView(
           child: Text(
-              '${facts.map((f) => '· $f').join('\n')}\n\n이름·연락처·계좌는 ■■■ 로 가렸어요. 이름·사건번호는 보내지 않아요.',
+              '${facts.map((f) => '· $f').join('\n')}\n\n연락처·계좌·사건번호는 ■■■ 로 가렸어요. 위 글에 이름이 있으면 보내지 말아 주세요.',
               style: const TextStyle(fontSize: 13, height: 1.5)),
         ),
         actions: [

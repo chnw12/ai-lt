@@ -224,7 +224,7 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
                             ]),
                             SizedBox(height: 6),
                             Text(
-                                '사진·파일은 서버로 올라가지 않아요. 사진에서 읽은 글만 이름·번호를 가려 AI 확인에 보내요. 보관하는 건 원본이에요.',
+                                '사진·파일은 서버로 올라가지 않아요. 사진에서 읽은 글만 번호를 가려 AI 확인에 보내요. 이름은 상자로 덮어 주세요. 보관하는 건 원본이에요.',
                                 style: TextStyle(fontSize: 13, height: 1.6, color: AppColors.textSecondary)),
                           ]),
                         ),
@@ -266,7 +266,7 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
             const SizedBox(height: 8),
-            const Text('사진은 서버로 보내지 않아요.\n읽은 글에서 이름·번호를 한 번 더 가린 뒤 증거인지 확인해요.',
+            const Text('사진은 서버로 보내지 않아요.\n읽은 글에서 연락처·계좌번호를 가린 뒤 증거인지 확인해요.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, height: 1.6, color: AppColors.textSecondary)),
           ]),

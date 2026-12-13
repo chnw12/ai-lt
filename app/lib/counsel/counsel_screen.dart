@@ -682,8 +682,8 @@ class _CounselScreenState extends State<CounselScreen> {
           const SizedBox(height: 6),
           Text(
             p.count > 0
-                ? '이름·연락처·계좌 등 ${p.count}곳을 ■■■ 로 가린 채로 넘겨요. 원본은 이 기기에만 남아요.'
-                : '이름·연락처·계좌는 ■■■ 로 가린 채로 넘겨요. 원본은 이 기기에만 남아요.',
+                ? '연락처·계좌 등 ${p.count}곳을 ■■■ 로 가린 채로 넘겨요. 이름은 자동으로 다 못 가리니 위 글에서 확인해 주세요.'
+                : '연락처·계좌번호는 ■■■ 로 가려요. 이름은 자동으로 다 못 가리니 위 글에서 확인해 주세요.',
             style: const TextStyle(fontSize: 15, height: 1.55),
           ),
           const SizedBox(height: 6),

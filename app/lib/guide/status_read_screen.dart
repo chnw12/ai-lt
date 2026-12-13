@@ -164,7 +164,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
             const Text('또는 화면이나 통지 문자의 글을 복사해 아래에 붙여 주세요.',
                 style: TextStyle(fontSize: 14, height: 1.5)),
             const SizedBox(height: 6),
-            const Text('앱은 사이트에 로그인·인증을 대신하지 않고 입력한 것도 저장하지 않아요. 읽은 글의 이름·연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요.',
+            const Text('앱은 사이트에 로그인·인증을 대신하지 않고 입력한 것도 저장하지 않아요. 읽은 글의 연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요. 이름은 자동으로 다 못 가려요.',
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
             const SizedBox(height: 10),
             TextField(
