@@ -38,6 +38,19 @@ foreach ($g in @("android/app/build.gradle.kts", "android/app/build.gradle")) {
     }
 }
 
+# 한글 글자 읽기(ML Kit) 안드로이드 부품. 없으면 "가리고 완료"에서 앱이 꺼진다
+$mlkit = "com.google.mlkit:text-recognition-korean:16.0.1"
+foreach ($g in @("android/app/build.gradle.kts", "android/app/build.gradle")) {
+    if (Test-Path $g) {
+        $t = [IO.File]::ReadAllText((Resolve-Path $g))
+        if ($t -notmatch "text-recognition-korean") {
+            if ($g.EndsWith(".kts")) { $t += "`ndependencies {`n    implementation(`"$mlkit`")`n}`n" }
+            else { $t += "`ndependencies {`n    implementation `"$mlkit`"`n}`n" }
+            [IO.File]::WriteAllText((Resolve-Path $g), $t, (New-Object Text.UTF8Encoding $false))
+        }
+    }
+}
+
 flutter pub get
 flutter test
 Write-Host ""

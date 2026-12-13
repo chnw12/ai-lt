@@ -100,7 +100,11 @@ class _SlotDialogState extends State<_SlotDialog> {
                               final nav = Navigator.of(context);
                               await nav.push(PixelWipeRoute(
                                   builder: (_) => CaseInputScreen(repo: widget.repo)));
-                              if (mounted) setState(() => _cases = widget.repo.listCases());
+                              if (mounted) {
+                                setState(() {
+                                  _cases = widget.repo.listCases();
+                                });
+                              }
                             },
                             child: DashedBox(
                               child: Center(
