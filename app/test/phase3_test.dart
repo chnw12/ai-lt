@@ -300,6 +300,37 @@ void main() {
     });
   });
 
+  group('다시 가리기', () {
+    testWidgets('돌아와도 앞서 그린 상자가 그대로 있다', (t) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 40, 30), Paint()..color = const Color(0xFFFFFFFF));
+      final bytes = (await t.runAsync(() async => (await (await rec.endRecording().toImage(40, 30))
+          .toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List()))!;
+      final kept = <MaskBox>[];
+      Widget screen() => _app(PhotoMaskScreen(bytes: bytes, keepBoxes: kept));
+      await t.pumpWidget(screen());
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+      await t.tap(find.text('상자 더하기'));
+      await t.pump();
+      await t.runAsync(() async {
+        await t.tap(find.text('가리고 완료'));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await t.pump();
+      expect(kept.length, 1);
+      // 같은 목록으로 화면을 다시 열면 상자가 있다
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(screen());
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+      expect(find.text('가리고 완료'), findsOneWidget); // 상자 있음 → "가릴 곳 없어요"가 아님
+    });
+  });
+
   group('증거 확인 결과 화면', () {
     testWidgets('증거 아님이면 "그래도 보관 / 다시 가리기 / 넘어가기" 세 갈래', (t) async {
       t.view.physicalSize = const Size(1080, 2400);

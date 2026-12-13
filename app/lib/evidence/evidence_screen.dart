@@ -135,9 +135,10 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
 
   Future<void> _addPhoto(PickedFile f) async {
     if (f.bytes.length > kMaxEvidenceBytes) throw ArgumentError('사진이 너무 커요 (10MB 까지)');
+    final boxes = <MaskBox>[]; // 다시 가리기로 돌아와도 앞서 그린 상자를 남긴다
     while (true) {
       final masked = await Navigator.of(context)
-          .push<Uint8List>(MaterialPageRoute(builder: (_) => PhotoMaskScreen(bytes: f.bytes)));
+          .push<Uint8List>(MaterialPageRoute(builder: (_) => PhotoMaskScreen(bytes: f.bytes, keepBoxes: boxes)));
       if (masked == null || !mounted) return;
       setState(() {
         _working = '폰 안에서 글자를 읽고 있어요';

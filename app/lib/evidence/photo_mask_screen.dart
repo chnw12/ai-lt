@@ -48,8 +48,11 @@ Future<Uint8List> renderMasked(ui.Image src, List<MaskBox> boxes) async {
 }
 
 class PhotoMaskScreen extends StatefulWidget {
-  const PhotoMaskScreen({super.key, required this.bytes});
+  const PhotoMaskScreen({super.key, required this.bytes, this.keepBoxes});
   final Uint8List bytes;
+
+  /// 주면 이 목록의 상자로 시작하고, 완료할 때 지금 상자를 여기에 되돌려 적는다 ("다시 가리기"에서 상자를 잃지 않게)
+  final List<MaskBox>? keepBoxes;
 
   @override
   State<PhotoMaskScreen> createState() => _PhotoMaskScreenState();
@@ -68,6 +71,7 @@ class _PhotoMaskScreenState extends State<PhotoMaskScreen> {
   @override
   void initState() {
     super.initState();
+    _boxes = [for (final b in widget.keepBoxes ?? const <MaskBox>[]) b.copy()];
     _decode();
   }
 
@@ -117,6 +121,9 @@ class _PhotoMaskScreenState extends State<PhotoMaskScreen> {
     setState(() => _busy = true);
     try {
       final out = await renderMasked(_img!, _boxes);
+      widget.keepBoxes
+        ?..clear()
+        ..addAll(_boxes);
       if (mounted) Navigator.of(context).pop(out);
     } catch (_) {
       if (mounted) {
