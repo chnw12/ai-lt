@@ -93,6 +93,7 @@ void main() {
     expect(find.text('이의신청 기간'), findsOneWidget);
     expect(find.text('3개월 이내'), findsOneWidget);
     expect(find.text('서류 초안 만들기 ›'), findsOneWidget);
+    expect(find.text('상담 내용으로 이의신청서 초안을 써 드려요'), findsOneWidget);
     // 법률 근거는 접혀 있다가 눌러야 펼쳐진다
     expect(find.textContaining('형사소송법 제245조의7'), findsNothing);
     await tester.scrollUntilVisible(find.text('법률 근거 (법제처에서 조회한 조문)'), 300,
@@ -100,7 +101,6 @@ void main() {
     await tester.tap(find.text('법률 근거 (법제처에서 조회한 조문)'));
     await tester.pump();
     expect(find.textContaining('형사소송법 제245조의7'), findsOneWidget);
-    expect(find.text('상담 내용으로 이의신청서 초안을 써 드려요'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('절차 정보 안내예요.'), 300,
         scrollable: find.byType(Scrollable).first);
     expect(find.text('절차 정보 안내예요.'), findsOneWidget);

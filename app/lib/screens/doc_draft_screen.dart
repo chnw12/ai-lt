@@ -4,21 +4,37 @@ import 'package:flutter/services.dart';
 import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
 import '../docs/doc_templates.dart';
+import '../docs/draft_store.dart';
 import '../guide/guide_api.dart';
 import '../summary/pdf_export.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/info_widgets.dart';
+import '../widgets/step_indicator.dart';
 
 /// 서류 초안 만들기 (목업 7번, Doc-Draft.dc.html)
 /// ① 서류 고르기 → ② 상담에서 가져온 내용 확인 + 못 들은 것만 질문 → ③ 초안 → 완료
 /// 처음엔 기기 안에서 양식 틀만 채운다. 5주차: 사용자가 원하면 "AI로 문장 다듬기"(서버 /draft)와 PDF 저장.
 class DocDraftScreen extends StatefulWidget {
   const DocDraftScreen(
-      {super.key, required this.facts, this.notice = false, this.initial, this.api, this.share});
+      {super.key,
+      required this.facts,
+      this.notice = false,
+      this.initial,
+      this.api,
+      this.share,
+      this.store,
+      this.caseId,
+      this.resume});
   final DocFacts facts;
   final GuideApi? api; // 5주차: AI 문장 다듬기
   final Future<void> Function(List<int> bytes, String name)? share; // 테스트용
   final bool notice; // 불송치 등 통지서를 받은 상태
   final DocKind? initial;
+  final DraftStore? store; // 서류함 (없으면 저장 버튼이 안 보인다)
+  final int? caseId;
+  final SavedDraft? resume; // 서류함에서 다시 연 서류
 
   @override
   State<DocDraftScreen> createState() => _DocDraftScreenState();
@@ -39,11 +55,21 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   bool _aiBusy = false;
   bool _aiUsed = false;
   String? _aiNote;
+  int? _savedId; // 서류함에 저장된 id
+  bool _dirty = false; // 저장 뒤 고친 곳이 있음
 
   @override
   void initState() {
     super.initState();
-    if (widget.initial != null) {
+    final r = widget.resume;
+    if (r != null) {
+      _doc = r.kind;
+      _step = _S.draft;
+      _text.text = r.body;
+      _edited = true;
+      _aiUsed = r.aiUsed;
+      _savedId = r.id;
+    } else if (widget.initial != null) {
       _doc = widget.initial!;
       _step = _S.fill;
     }
@@ -67,7 +93,31 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         _text.text = draftPlainText(_doc, _paras);
       });
 
+  /// 서류함(폰 안 암호화 DB)에 저장. 이미 저장한 서류면 덮어쓴다.
+  Future<void> _save() async {
+    final store = widget.store;
+    if (store == null) return;
+    try {
+      final id = await store.save(SavedDraft(
+          id: _savedId, caseId: widget.caseId, kind: _doc, body: _text.text, aiUsed: _aiUsed));
+      if (!mounted) return;
+      setState(() {
+        _savedId = id;
+        _dirty = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('서류함에 저장했어요. 폰 안에 암호화되어 보관돼요.')));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('저장하지 못했어요. 다시 해 주세요.')));
+      }
+    }
+  }
+
   void _back() => setState(() {
+        _savedId = null;
+        _dirty = false;
         _step = _S.pick;
         _ans.clear();
         _editing = false;
@@ -164,6 +214,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
       setState(() {
         _text.text = '${_doc.title}\n\n${[...head, ...extra, ...res.paragraphs, ...end].join('\n\n')}';
         _edited = true;
+        _dirty = true;
         _aiUsed = true;
         _checked = false;
         _aiNote = [
@@ -178,28 +229,47 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
     }
   }
 
-  String get _stepLabel => switch (_step) {
-        _S.pick => '1/3 고르기',
-        _S.fill => '2/3 확인',
-        _S.draft => '3/3 초안',
-        _S.done => '완료',
-      };
+  /// 고친 글이 저장되지 않은 채 나가려 하면 한 번 물어본다
+  bool get _unsaved => _step == _S.draft && _edited && (_savedId == null || _dirty);
+
+  Future<void> _confirmLeave() async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('나가면 고친 내용이 사라져요'),
+        content: Text(widget.store == null ? '이 서류는 아직 저장되지 않았어요.' : '서류함에 저장해 두면 나중에 다시 열 수 있어요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, 'stay'), child: const Text('계속 쓰기')),
+          if (widget.store != null)
+            TextButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('저장하고 나가기')),
+          TextButton(onPressed: () => Navigator.pop(c, 'leave'), child: const Text('그냥 나가기')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (r == 'save') await _save();
+    if (!mounted) return;
+    if (r == 'leave' || (r == 'save' && !_dirty)) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Px.paper,
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Text(_step == _S.pick ? '서류 초안 만들기' : _doc.label),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-                child: Text(_stepLabel, style: const TextStyle(fontSize: 12, color: Px.sub))),
-          ),
-        ],
       ),
       body: Column(children: [
+        if (_step != _S.done)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 10, 24, 4),
+            child: StepIndicator(current: switch (_step) { _S.pick => 0, _S.fill => 1, _ => 2 }),
+          ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
@@ -221,7 +291,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ),
         _bottom(),
       ]),
-    );
+    ));
   }
 
   // ① 고르기
@@ -258,14 +328,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
                 Expanded(
                     child: Text(k.label,
                         style: const TextStyle(fontFamily: Px.title, fontSize: 20, color: Px.ink))),
-                if (rec.contains(k))
-                  Container(
-                    color: Px.blue,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: const Text('지금 단계 추천',
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
-                  ),
+                if (rec.contains(k)) const StatusBadge('지금 단계 추천'),
               ]),
               const SizedBox(height: 4),
               Text(k.when, style: const TextStyle(fontSize: 13, color: Px.sub, height: 1.5)),
@@ -288,9 +351,12 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             decoration:
                 const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFC9C3B5)))),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('✓ $k', style: const TextStyle(fontSize: 13, color: Px.sub)),
+              Flexible(
+                  flex: 2,
+                  child: Text('✓ $k', style: const TextStyle(fontSize: 13, color: Px.sub))),
               const SizedBox(width: 10),
               Expanded(
+                  flex: 3,
                   child: Text(v,
                       textAlign: TextAlign.right,
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
@@ -364,7 +430,10 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   List<Widget> _draft() => [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(color: Px.warn, border: Border.all(color: Px.ink, width: 2)),
+          decoration: BoxDecoration(
+              color: AppColors.warning,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(12)),
           child: const Text.rich(
             TextSpan(children: [
               TextSpan(text: '상담 내용으로 만든 '),
@@ -414,7 +483,11 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             controller: _text,
             minLines: 14,
             maxLines: null,
-            onChanged: (_) => _edited = true,
+            onChanged: (_) => setState(() {
+              _edited = true;
+              _dirty = true;
+              _checked = false;
+            }),
             style: const TextStyle(fontSize: 13, height: 1.7),
             decoration: const InputDecoration(
               filled: true,
@@ -429,30 +502,20 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ],
         const SizedBox(height: 10),
         if (!_editing)
-          PixelButton(
-            onTap: _aiBusy ? null : _polish,
-            color: Px.blueSoft,
-            minHeight: 44,
-            shadow: 0,
-            alignment: Alignment.center,
-            child: Text(
-                _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
-                style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
-          ),
+          SecondaryButton(
+              label: _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
+              icon: Icons.auto_fix_high_rounded,
+              onPressed: _aiBusy ? null : _polish),
         if (_aiNote != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(_aiNote!, style: const TextStyle(fontSize: 12, color: Px.red, height: 1.5)),
           ),
         const SizedBox(height: 10),
-        PixelButton(
-          onTap: () => setState(() => _editing = !_editing),
-          minHeight: 44,
-          shadow: 0,
-          alignment: Alignment.center,
-          child: Text(_editing ? '고치기 끝' : '직접 고치기',
-              style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
-        ),
+        SecondaryButton(
+            label: _editing ? '고치기 끝' : '직접 고치기',
+            icon: Icons.edit_outlined,
+            onPressed: () => setState(() => _editing = !_editing)),
         const SizedBox(height: 10),
         _expander('이 초안은 어떻게 만들었나요?', _showWhy, () => setState(() => _showWhy = !_showWhy)),
         if (_showWhy)
@@ -505,7 +568,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               border: line == null ? null : Border(bottom: BorderSide(color: line, width: 2))),
           child: Text(name, style: const TextStyle(fontSize: 12)),
         ),
-        Text(' $what', style: const TextStyle(fontSize: 12, color: Px.sub)),
+        Flexible(child: Text(' $what', style: const TextStyle(fontSize: 12, color: Px.sub))),
       ]);
 
   // 완료
@@ -544,14 +607,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   Widget _bottom() {
     final children = <Widget>[];
     if (_step == _S.fill) {
-      children.add(PixelButton(
-        onTap: _make,
-        color: Px.blue,
-        minHeight: 48,
-        alignment: Alignment.center,
-        child: const Text('초안 만들기',
-            style: TextStyle(fontFamily: Px.title, fontSize: 19, color: Colors.white)),
-      ));
+      children.add(PrimaryButton(label: '초안 만들기', onPressed: _make));
     }
     if (_step == _S.draft) {
       children.addAll([
@@ -559,52 +615,39 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           onTap: () => setState(() => _checked = !_checked),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
-              width: 28,
-              height: 28,
+              width: 32,
+              height: 32,
               child: Checkbox(
                 value: _checked,
                 onChanged: (v) => setState(() => _checked = v ?? false),
-                shape: const RoundedRectangleBorder(),
-                side: const BorderSide(color: Px.ink, width: 2),
               ),
             ),
             const SizedBox(width: 6),
             const Expanded(
               child: Padding(
-                padding: EdgeInsets.only(top: 4),
-                child:
-                    Text('내가 직접 읽었고, 사실과 다른 부분은 고쳤어요', style: TextStyle(fontSize: 13, height: 1.5)),
+                padding: EdgeInsets.only(top: 6),
+                child: Text('내가 직접 읽었고, 사실과 다른 부분은 고쳤어요',
+                    style: TextStyle(fontSize: 14, height: 1.5)),
               ),
             ),
           ]),
         ),
         const SizedBox(height: 8),
+        PrimaryButton(
+            label: 'PDF로 내려받기',
+            icon: Icons.picture_as_pdf_outlined,
+            onPressed: _checked ? _pdf : null),
+        const SizedBox(height: 8),
         Row(children: [
-          Expanded(
-            child: PixelButton(
-              onTap: _checked ? _pdf : null,
-              color: _checked ? Px.blue : const Color(0xFFC9C3B5),
-              minHeight: 48,
-              shadow: 0,
-              alignment: Alignment.center,
-              child: Text('PDF로 내려받기',
-                  style: TextStyle(
-                      fontFamily: Px.title,
-                      fontSize: 18,
-                      color: _checked ? Colors.white : const Color(0xFF6B6F80))),
-            ),
-          ),
-          const SizedBox(width: 8),
-          PixelButton(
-            onTap: _checked ? _copy : null,
-            minHeight: 48,
-            shadow: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            alignment: Alignment.center,
-            child: Text('글 복사',
-                style: TextStyle(
-                    fontFamily: Px.title, fontSize: 18, color: _checked ? Px.ink : Px.faint)),
-          ),
+          Expanded(child: SecondaryButton(label: '글 복사', onPressed: _checked ? _copy : null)),
+          if (widget.store != null) ...[
+            const SizedBox(width: 8),
+            Expanded(
+                child: SecondaryButton(
+                    label: (_savedId != null && !_dirty) ? '저장됨' : '서류함 저장',
+                    icon: Icons.inventory_2_outlined,
+                    onPressed: (_savedId != null && !_dirty) ? null : _save)),
+          ],
         ]),
       ]);
     }
@@ -617,22 +660,29 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               _S.draft => '처음부터 다시 만들기',
               _ => '다른 서류 고르기',
             },
-            style: const TextStyle(fontSize: 13, color: Px.sub)),
+            style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
       ));
     } else {
       children.add(const Text('초안은 내가 고치고 직접 내는 서류예요 · 대신 제출하지 않아요',
-          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Px.sub)));
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppColors.textSecondary)));
     }
+    // 키보드가 올라와 글을 고치는 중에는 아래 막대를 접어 글 칸이 보이게 한다
+    if (_step == _S.draft && MediaQuery.viewInsetsOf(context).bottom > 0) return const SizedBox.shrink();
+    // 큰 글자·작은 폰에서도 막대가 화면을 다 먹지 않도록 높이를 제한하고 넘치면 스크롤
+    final maxH = MediaQuery.sizeOf(context).height * 0.45;
     return SafeArea(
       top: false,
       child: Container(
         decoration: const BoxDecoration(
-            color: Colors.white, border: Border(top: BorderSide(color: Px.ink, width: 3))),
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children),
+            color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.divider))),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: SingleChildScrollView(
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children),
+        ),
       ),
     );
   }

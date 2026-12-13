@@ -40,7 +40,11 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
 
   Future<void> _edit() async {
     await pxPush(context, (_) => CaseInputScreen(repo: widget.repo, caseId: widget.caseId));
-    if (mounted) setState(() => _bundle = widget.repo.load(widget.caseId));
+    if (mounted) {
+                    setState(() {
+                      _bundle = widget.repo.load(widget.caseId);
+                    });
+                  }
   }
 
   @override
@@ -125,8 +129,16 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
               ],
               const SizedBox(height: 10),
               PixelButton(
-                onTap: () => pxPush(context,
-                    (_) => EvidenceScreen(store: widget.repo.evidence, caseId: widget.caseId)),
+                onTap: () async {
+                  await pxPush(context,
+                      (_) => EvidenceScreen(store: widget.repo.evidence, caseId: widget.caseId));
+                  // 보관함에서 넣고 뺀 증거가 "증거 준비 현황"에 바로 반영되도록 다시 읽는다
+                  if (mounted) {
+                    setState(() {
+                      _bundle = widget.repo.load(widget.caseId);
+                    });
+                  }
+                },
                 minHeight: 44,
                 shadow: 0,
                 border: 2,
@@ -175,6 +187,8 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                     context,
                     (_) => DocDraftScreen(
                           notice: widget.notice,
+                          store: widget.repo.drafts,
+                          caseId: widget.caseId,
                           facts: DocFacts(
                             stage: b.record.stage,
                             amount: b.record.damageAmount,

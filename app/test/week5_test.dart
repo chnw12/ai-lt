@@ -250,6 +250,8 @@ void main() {
     )));
     await t.tap(find.text('초안 만들기'));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('AI로 문장 다듬기 (선택)'));
+    await t.pump();
     await t.tap(find.text('AI로 문장 다듬기 (선택)'));
     await t.pumpAndSettle();
     expect(find.text('AI에 이렇게 보낼게요'), findsOneWidget);

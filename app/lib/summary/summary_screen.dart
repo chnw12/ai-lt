@@ -8,7 +8,9 @@ import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
 import '../docs/doc_templates.dart';
 import '../guide/help_agencies.dart';
-import '../ui/pixel.dart';
+import '../theme/app_colors.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/info_widgets.dart';
 import 'pdf_export.dart';
 
 /// 화면과 PDF 가 같은 내용을 쓰도록 요약을 한 번만 만든다.
@@ -90,55 +92,51 @@ class _SummaryScreenState extends State<SummaryScreen> {
   Widget build(BuildContext context) {
     final sections = summarySections(widget.answer, widget.facts);
     return Scaffold(
-      backgroundColor: Px.paper,
+      backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('상담 요약')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 16), children: [
         const Text('오늘 상담에서 정리한 내용을 한 장에 모았어요.\n경찰서·법원에 갈 때 이 화면이나 PDF를 보여 주면 설명하기 쉬워요.',
             style: TextStyle(fontSize: 14, height: 1.6)),
         const SizedBox(height: 12),
         for (final s in sections)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(
-                color: s.heading.isEmpty ? Px.sand : Colors.white,
-                border: Border.all(color: s.boxed ? Px.red : Px.ink, width: 2)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (s.heading.isNotEmpty)
-                Text(s.heading,
-                    style: TextStyle(
-                        fontFamily: Px.title, fontSize: 18, color: s.boxed ? Px.red : Px.ink)),
-              for (final l in s.lines)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(l,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: InformationCard(
+              color: s.heading.isEmpty
+                  ? AppColors.primarySoft
+                  : (s.boxed ? AppColors.emergencyLight : AppColors.surface),
+              borderColor: s.boxed ? AppColors.emergency : AppColors.border,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (s.heading.isNotEmpty)
+                  Text(s.heading,
                       style: TextStyle(
-                          fontSize: s.heading.isEmpty ? 12 : 14,
-                          height: 1.5,
-                          color: s.boxed ? Px.red : (s.heading.isEmpty ? Px.sub : Px.ink))),
-                ),
-            ]),
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: s.boxed ? AppColors.emergencyText : AppColors.textPrimary)),
+                for (final l in s.lines)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(l,
+                        style: TextStyle(
+                            fontSize: s.heading.isEmpty ? 12 : 14,
+                            height: 1.5,
+                            color: s.boxed
+                                ? AppColors.emergencyText
+                                : (s.heading.isEmpty ? AppColors.textSecondary : AppColors.textBody))),
+                  ),
+              ]),
+            ),
           ),
       ]),
       bottomNavigationBar: SafeArea(
         child: Container(
           decoration: const BoxDecoration(
-              color: Colors.white, border: Border(top: BorderSide(color: Px.ink, width: 3))),
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                PixelButton(
-                  onTap: _saving ? null : () => _savePdf(sections),
-                  color: Px.blue,
-                  minHeight: 50,
-                  alignment: Alignment.center,
-                  child: Text(_saving ? 'PDF 만드는 중...' : 'PDF로 저장하기',
-                      style:
-                          const TextStyle(fontFamily: Px.title, fontSize: 19, color: Colors.white)),
-                ),
-              ]),
+              color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.divider))),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: PrimaryButton(
+              label: _saving ? 'PDF 만드는 중...' : 'PDF로 저장하기',
+              icon: Icons.picture_as_pdf_outlined,
+              onPressed: _saving ? null : () => _savePdf(sections)),
         ),
       ),
     );

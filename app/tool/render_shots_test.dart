@@ -8,7 +8,18 @@ import 'dart:ui' as ui;
 
 import 'package:ai_lt/counsel/counsel_api.dart';
 import 'package:ai_lt/counsel/counsel_screen.dart';
+import 'package:ai_lt/data/case_repository.dart';
+import 'package:ai_lt/data/db_schema.dart';
 import 'package:ai_lt/data/models.dart';
+import 'package:ai_lt/docs/doc_templates.dart';
+import 'package:ai_lt/docs/draft_store.dart';
+import 'package:ai_lt/evidence/evidence_check.dart';
+import 'package:ai_lt/evidence/evidence_screen.dart';
+import 'package:ai_lt/evidence/evidence_store.dart';
+import 'package:ai_lt/evidence/photo_mask_screen.dart';
+import 'package:ai_lt/screens/doc_draft_screen.dart';
+import 'package:ai_lt/screens/draft_box_screen.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ai_lt/guide/followup_screen.dart';
 import 'package:ai_lt/main.dart';
 import 'package:ai_lt/qa/qa_screen.dart';
@@ -176,5 +187,67 @@ void main() {
             data: MediaQuery.of(c).copyWith(disableAnimations: true, textScaler: const TextScaler.linear(1.5)),
             child: child!)));
     await _shot(t, '01_home_320dp_text150');
+  });
+
+  testWidgets('3차 화면 캡처 (증거·서류)', (t) async {
+    sqfliteFfiInit();
+    t.view.physicalSize = const Size(720, 1520);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    final db = (await t.runAsync(() => databaseFactoryFfi.openDatabase(inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+            singleInstance: false,
+            version: kCaseDbVersion,
+            onConfigure: configureCaseDb,
+            onCreate: createCaseSchema))))!;
+    final repo = CaseRepository(db);
+    final id = (await t.runAsync(() => repo.save(CaseBundle(
+        record: CaseRecord(title: '중고거래 35만원', stage: CaseStage.police), timeline: [], evidence: []))))!;
+    Future<void> settle() async {
+      for (var i = 0; i < 3; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await t.pumpWidget(_app(EvidenceScreen(store: repo.evidence, caseId: id)));
+    await settle();
+    await _shot(t, '16_evidence_empty');
+    final rec = ui.PictureRecorder();
+    final cv = Canvas(rec);
+    cv.drawRect(const Rect.fromLTWH(0, 0, 80, 120), Paint()..color = const Color(0xFFDDE8F0));
+    cv.drawRect(const Rect.fromLTWH(10, 20, 60, 12), Paint()..color = const Color(0xFF4477AA));
+    final png = (await t.runAsync(() async {
+      final img = await rec.endRecording().toImage(80, 120);
+      return (await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    }))!;
+    await t.runAsync(() async {
+      await repo.evidence.add(EvidenceFile(caseId: id, name: '송금캡처.png', kind: '송금·입금 내역', note: '이체 내용이 보여요', data: png));
+      await repo.evidence.add(EvidenceFile(caseId: id, name: '계약서.pdf', kind: '파일', note: '글자는 읽지 않았어요 (보관만)', data: png));
+    });
+    await t.pumpWidget(_app(EvidenceScreen(store: repo.evidence, caseId: id)));
+    await settle();
+    await _shot(t, '16_evidence_list');
+    await t.pumpWidget(_app(EvidenceResultScreen(
+        verdict: EvidenceVerdict('송금·입금 내역', '이체 내용이 읽혀요', true, '송금 350,000원 ■■■ 계좌로 이체'), fileName: 'a.png')));
+    await _shot(t, '19_evidence_result_ok');
+    await t.pumpWidget(_app(PhotoMaskScreen(bytes: png)));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 150)));
+    await t.pump();
+    await t.tap(find.text('상자 더하기'));
+    await t.pump();
+    await _shot(t, '18_photo_mask');
+    await t.runAsync(() => repo.drafts.save(SavedDraft(caseId: id, kind: DocKind.statement, body: '진술서\n\n[이름] 은 …')));
+    await t.pumpWidget(_app(DraftBoxScreen(repo: repo)));
+    await settle();
+    await _shot(t, '26_draft_box');
+    await t.pumpWidget(_app(DocDraftScreen(facts: const DocFacts(), store: repo.drafts, caseId: id)));
+    await t.pump(const Duration(milliseconds: 300));
+    await _shot(t, '20_doc_pick');
+    await t.tap(find.text('진술서 (피해 경위서)'));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('초안 만들기'));
+    await t.pump(const Duration(milliseconds: 300));
+    await _shot(t, '22_doc_draft');
   });
 }

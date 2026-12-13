@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'counsel/counsel_screen.dart';
+import 'screens/draft_box_screen.dart';
+import 'widgets/app_bottom_nav.dart';
 import 'data/case_db.dart';
 import 'data/case_repository.dart';
 import 'screens/case_input_screen.dart';
@@ -46,4 +48,27 @@ Future<void> openCounsel(BuildContext context, {int? caseId, bool textOnly = fal
   final repo = await _repo();
   if (!context.mounted) return;
   await pxPush(context, (_) => CounselScreen(repo: repo, caseId: caseId, startTextOnly: textOnly));
+}
+
+/// 하단 메뉴 "서류 작성": 서류함(저장한 서류 목록 + 새 서류 만들기)
+Future<void> openDocs(BuildContext context) async {
+  final repo = await _repo();
+  if (!context.mounted) return;
+  await pxPush(context, (_) => DraftBoxScreen(repo: repo));
+}
+
+/// 하단 메뉴 4칸이 가는 곳 (모든 메뉴 화면이 같은 규칙을 쓴다).
+/// 홈은 맨 처음 화면으로 돌아가고, 나머지는 지금 화면 위에 연다.
+void goTab(BuildContext context, AppTab current, AppTab to) {
+  if (to == current) return;
+  switch (to) {
+    case AppTab.home:
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    case AppTab.cases:
+      showSaveSlots(context);
+    case AppTab.counsel:
+      openCounsel(context);
+    case AppTab.docs:
+      openDocs(context);
+  }
 }

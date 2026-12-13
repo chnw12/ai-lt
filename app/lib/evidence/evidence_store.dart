@@ -67,7 +67,34 @@ class EvidenceStore {
     final d = f.data;
     if (d == null || d.isEmpty) throw ArgumentError('파일 내용이 비어 있어요');
     if (d.length > kMaxEvidenceBytes) throw ArgumentError('파일이 너무 커요 (10MB 까지)');
-    return _db.insert('evidence_files', f.toMap());
+    return _db.transaction((txn) async {
+      final id = await txn.insert('evidence_files', f.toMap());
+      if (f.usable) await _syncItem(txn, f.caseId, _labelOf(f.kind), true);
+      return id;
+    });
+  }
+
+  // ── 증거 목록(evidence_items)과 보관함(evidence_files) 맞추기 ──
+  // 같은 증거를 두 군데서 따로 관리하지 않도록, 보관함에 넣고 빼면 목록의 "있음" 표시도 따라 바뀐다.
+  // 사용자가 직접 적은 항목은 건드리지 않고, 보관함이 만든 항목(note = kAutoNote)만 자동으로 바꾼다.
+  static const kAutoNote = '보관함에 있음';
+
+  static String _labelOf(String kind) => kind.isEmpty || kind == '파일' ? '보관한 파일(PDF 등)' : kind;
+
+  Future<void> _syncItem(DatabaseExecutor db, int caseId, String label, bool present) async {
+    final rows = await db.query('evidence_items',
+        where: 'case_id = ? AND label = ?', whereArgs: [caseId, label]);
+    if (present) {
+      if (rows.isEmpty) {
+        await db.insert('evidence_items',
+            {'case_id': caseId, 'label': label, 'note': kAutoNote, 'have': 1});
+      } else if ((rows.first['have'] as int?) == 0) {
+        await db.update('evidence_items', {'have': 1},
+            where: 'id = ?', whereArgs: [rows.first['id']]);
+      }
+    } else if (rows.isNotEmpty && rows.first['note'] == kAutoNote) {
+      await db.update('evidence_items', {'have': 0}, where: 'id = ?', whereArgs: [rows.first['id']]);
+    }
   }
 
   /// 목록용: 파일 내용(data)은 빼고 가져온다
@@ -86,5 +113,17 @@ class EvidenceStore {
     return rows.isEmpty ? null : rows.first['data'] as Uint8List?;
   }
 
-  Future<void> delete(int id) => _db.delete('evidence_files', where: 'id = ?', whereArgs: [id]);
+  Future<void> delete(int id) async {
+    await _db.transaction((txn) async {
+      final rows = await txn.query('evidence_files',
+          columns: ['case_id', 'kind', 'usable'], where: 'id = ?', whereArgs: [id]);
+      await txn.delete('evidence_files', where: 'id = ?', whereArgs: [id]);
+      if (rows.isEmpty) return;
+      final caseId = rows.first['case_id'] as int;
+      final kind = (rows.first['kind'] as String?) ?? '';
+      final left = await txn.query('evidence_files',
+          columns: ['id'], where: 'case_id = ? AND kind = ? AND usable = 1', whereArgs: [caseId, kind]);
+      if (left.isEmpty) await _syncItem(txn, caseId, _labelOf(kind), false);
+    });
+  }
 }

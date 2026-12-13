@@ -3,8 +3,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'case_feature_entry.dart';
 import 'qa/qa_screen.dart';
-import 'docs/doc_templates.dart';
-import 'screens/doc_draft_screen.dart';
 import 'screens/emergency_screen.dart';
 import 'theme/app_colors.dart';
 import 'ui/pixel.dart';
@@ -92,18 +90,7 @@ class HomeScreen extends StatelessWidget {
           ),
           AppBottomNav(
             current: AppTab.home,
-            onTap: (t) {
-              switch (t) {
-                case AppTab.home:
-                  break;
-                case AppTab.cases:
-                  showSaveSlots(context);
-                case AppTab.counsel:
-                  openCounsel(context);
-                case AppTab.docs:
-                  pxPush(context, (_) => const DocDraftScreen(facts: DocFacts()));
-              }
-            },
+            onTap: (t) => goTab(context, AppTab.home, t),
           ),
         ]),
       ),

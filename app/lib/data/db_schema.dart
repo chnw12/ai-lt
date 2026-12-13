@@ -1,7 +1,7 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
 /// DB 버전. 표 구조를 바꾸면 올리고 onUpgrade 에 변경을 적는다.
-const int kCaseDbVersion = 2; // 2: 증거 파일 보관(evidence_files)
+const int kCaseDbVersion = 3; // 2: 증거 파일 보관(evidence_files), 3: 서류함(doc_drafts)
 
 Future<void> configureCaseDb(Database db) async {
   // 사건을 지우면 딸린 타임라인·증거도 같이 지워지도록
@@ -25,8 +25,24 @@ Future<void> createEvidenceFilesTable(Database db) async {
   ''');
 }
 
+/// 서류함 표 (사건을 지우면 딸린 서류도 같이 지워지고, 사건 없이 만든 서류는 case_id 가 비어 있다)
+Future<void> createDocDraftsTable(Database db) async {
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS doc_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      case_id INTEGER REFERENCES cases(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      body TEXT NOT NULL,
+      ai_used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  ''');
+}
+
 Future<void> upgradeCaseSchema(Database db, int from, int to) async {
   if (from < 2) await createEvidenceFilesTable(db);
+  if (from < 3) await createDocDraftsTable(db);
 }
 
 Future<void> createCaseSchema(Database db, int version) async {
@@ -61,4 +77,5 @@ Future<void> createCaseSchema(Database db, int version) async {
     )
   ''');
   await createEvidenceFilesTable(db);
+  await createDocDraftsTable(db);
 }

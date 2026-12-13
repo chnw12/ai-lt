@@ -19,6 +19,8 @@ import '../summary/summary_screen.dart';
 import '../theme/app_colors.dart';
 import '../ui/dot_scenes.dart';
 import '../ui/pixel.dart';
+import '../case_feature_entry.dart';
+import '../widgets/app_bottom_nav.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/fold_card.dart';
 import '../widgets/info_widgets.dart';
@@ -165,7 +167,7 @@ class _CounselScreenState extends State<CounselScreen> {
     _scrollToEnd();
   }
 
-  Future<CounselRequest> _buildRequest(String message) async {
+  Future<CounselRequest> _buildRequest(String message, {bool? notice, String? fraudType}) async {
     String summary = '';
     List<TimelineEvent> timeline = const [];
     List<EvidenceItem> evidence = const [];
@@ -191,12 +193,12 @@ class _CounselScreenState extends State<CounselScreen> {
     return CounselRequest(
       stage: _stage,
       message: message,
-      notice: _notice,
+      notice: notice ?? _notice,
       caseSummary: summary,
       timeline: timeline,
       evidence: evidence,
       history: history,
-      fraudType: _fraudType,
+      fraudType: fraudType ?? _fraudType,
     );
   }
 
@@ -271,6 +273,50 @@ class _CounselScreenState extends State<CounselScreen> {
     }
   }
 
+  bool _reanalyzing = false; // 유형을 바꿔 다시 분석하는 중 (중복 호출 막기)
+
+  /// 답변을 받은 뒤 사기 유형을 바꿔 같은 이야기를 다시 확인한다.
+  /// 다시 맡기기 전에 한 번 더 묻고, 실패하면 지금 답을 그대로 둔다.
+  Future<void> _changeTypeAndRetry() async {
+    if (_reanalyzing || _preview == null || _answer == null) return;
+    final k = await showFraudTypePicker(context, current: _fraudType);
+    if (k == null || !mounted || k == (_fraudType ?? '')) return;
+    final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('유형을 바꿔 다시 확인할까요?'),
+            content: const Text(
+                '같은 이야기를 다시 AI에 맡겨서 답이 달라질 수 있어요. 가린 글만 다시 보내요.\n'
+                '다시 확인하지 못하면 지금 답은 그대로 남아요.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('그만두기')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('다시 확인')),
+            ],
+          ),
+        ) ??
+        false;
+    if (!ok || !mounted || _reanalyzing) return;
+    setState(() => _reanalyzing = true);
+    try {
+      final ans = await _api.ask(
+          await _buildRequest(_preview!.text, notice: _answeredNotice, fraudType: k));
+      if (!mounted) return;
+      setState(() {
+        _answer = ans;
+        _fraudType = k;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('유형을 바꿔 다시 확인했어요.')));
+    } on CounselApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('다시 확인하지 못했어요. 지금 답은 그대로예요. (${e.message})')));
+      }
+    } finally {
+      if (mounted) setState(() => _reanalyzing = false);
+    }
+  }
+
   Future<void> _pickType() async {
     final k = await showFraudTypePicker(context, current: _fraudType);
     if (k == null || !mounted) return;
@@ -308,6 +354,8 @@ class _CounselScreenState extends State<CounselScreen> {
                   MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _topBar()),
                 Expanded(child: _body()),
                 if (_showInput) _inputBar(),
+                if (_step == _Step.start && c.maxHeight >= 420)
+                  AppBottomNav(current: AppTab.counsel, onTap: (t) => goTab(context, AppTab.counsel, t)),
               ])),
         ),
       ),
@@ -719,6 +767,11 @@ class _CounselScreenState extends State<CounselScreen> {
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
       ),
       _gap(SelectionCard(
+          icon: Icons.swap_horiz_rounded,
+          title: _reanalyzing ? '다시 확인하는 중…' : '사기 유형 바꿔서 다시 확인',
+          subtitle: '지금: ${(_fraudType != null && _fraudType!.isNotEmpty) ? (fraudTypeLabel(_fraudType) ?? '') : (_answer?.fraudLabel ?? '상담사가 분류')}',
+          onTap: _changeTypeAndRetry)),
+      _gap(SelectionCard(
           icon: Icons.mail_outline_rounded, title: '결과나 통지서를 받았어요', onTap: _openFollowup)),
       _gap(SelectionCard(
           icon: Icons.content_paste_rounded,
@@ -968,7 +1021,8 @@ class _CounselScreenState extends State<CounselScreen> {
   Future<void> _openDocDraft() async {
     final facts = await _facts();
     if (!mounted) return;
-    await pxPush(context, (_) => DocDraftScreen(facts: facts, notice: _answeredNotice));
+    await pxPush(context, (_) => DocDraftScreen(
+        facts: facts, notice: _answeredNotice, store: widget.repo?.drafts, caseId: _caseId));
   }
 
   /// 5주차: 결과별 후속 안내. 돌아오면 다음 단계로 상담을 이어간다.
