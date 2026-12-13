@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../data/models.dart';
 import 'review_box.dart';
+import 'verification_box.dart';
 
 /// 서버 주소. 실행할 때 --dart-define=API_BASE=https://... 로 바꾼다.
 /// 기본은 오라클 서버. 내 PC 서버로 시험할 때: --dart-define=API_BASE=http://10.0.2.2:8000
@@ -91,6 +92,7 @@ class CounselAnswer {
     this.typeHelp = const [],
     this.tipsByAi = false,
     this.review,
+    this.rawVerification,
   });
 
   final String stageLabel;
@@ -107,6 +109,9 @@ class CounselAnswer {
   final List<(String name, String contact, String what)> typeHelp; // 유형별 도움받을 곳
   final bool tipsByAi; // true 면 "AI가 정리한 안내" 표시
   final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
+  final Object? rawVerification;
+  Verification get verification =>
+      Verification.from(rawVerification, citations: citations.length, reviewStatus: review?.status);
 
   factory CounselAnswer.fromJson(Map<String, dynamic> j) => CounselAnswer(
         stageLabel: j['stage_label'] as String,
@@ -139,6 +144,7 @@ class CounselAnswer {
         ],
         tipsByAi: (j['tips_by_ai'] as bool?) ?? false,
         review: ReviewInfo.fromJson(j['review']),
+        rawVerification: j['verification'],
       );
 }
 

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../counsel/counsel_api.dart';
 import '../data/models.dart';
 import '../counsel/review_box.dart';
+import '../counsel/verification_box.dart';
 
 /// 수사·재판 결과 (서버 followup.py 의 OUTCOMES 와 같은 이름)
 enum Outcome {
@@ -77,7 +78,10 @@ class FollowupAnswer {
 }
 
 class QaAnswer {
-  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review]);
+  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review, this.rawVerification]);
+  final Object? rawVerification;
+  Verification get verification =>
+      Verification.from(rawVerification, citations: citations.length, reviewStatus: review?.status);
   final String answer;
   final List<Citation> citations;
   final List<String> suggestions;
@@ -95,6 +99,7 @@ class QaAnswer {
         j['scope'] as String,
         j['disclaimer'] as String,
         ReviewInfo.fromJson(j['review']),
+        j['verification'],
       );
 }
 

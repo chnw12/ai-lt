@@ -5,13 +5,14 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types, korean, review
+from . import citation_check, fraud_types, korean, review, verify
 from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource, normalize_query
 from .llm import StructuredLLM
@@ -114,6 +115,25 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
    "했다고 하신 것"을 짧게 인정한 뒤 그 다음 단계 3개를 쓴다. 사용자가 한 일의 결과는 단정하지 않는다.""" + KOREAN_ONLY
 
 
+LOOKUP_BUDGET_SEC = 30.0  # 법령 조회 전체에 쓰는 시간
+
+
+async def lookup(laws: LawSource, queries: list[str], limit: int) -> tuple[dict[str, Authority], list[str]]:
+    """(받은 조문, 조회에 실패한 검색어). 조문이 없는 것은 실패로 치지 않는다. 조회 실패를 AI 기억으로 대신하지 않는다."""
+    auths: dict[str, Authority] = {}
+    failed: list[str] = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOOKUP_BUDGET_SEC
+    for q in queries:
+        try:
+            for a in await asyncio.wait_for(laws.search(q, limit=limit), max(deadline - loop.time(), 0.01)):
+                auths.setdefault(a.id, a)
+        except Exception as e:
+            failed.append(q)
+            log.warning("상담 조회 오류: %s → %s %s", q, type(e).__name__, getattr(e, "kind", ""))
+    return auths, failed
+
+
 def _authorities_block(auths: list[Authority]) -> str:
     if not auths:
         return "(조회된 조문 없음. 근거와 기한은 비워라)"
@@ -183,24 +203,17 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         if q and "■" not in q and q not in queries:
             queries.append(q)
     queries = queries[:7]
-    auths: dict[str, Authority] = {}
-    lookup_failed = False
-    for q in queries:
-        try:
-            for a in await laws.search(q, limit=3):
-                auths.setdefault(a.id, a)
-        except Exception as e:  # 조회 실패를 AI 기억으로 대신하지 않는다
-            lookup_failed = True
-            log.warning("상담 조회 오류: %s → %s", q, type(e).__name__)
+    auths, failed = await lookup(laws, queries, limit=3)
     auth_list = list(auths.values())[:8]
     found_ids = {a.id.split(":", 2)[1] + " " + a.id.split(":", 2)[2] for a in auth_list}
-    not_found = [q for q in queries if q not in found_ids and " ".join(q.split()) not in found_ids]
+    not_found = [q for q in queries if q not in failed and q not in found_ids and " ".join(q.split()) not in found_ids]
     steps.append(
         AgentStep(
             name="법령·판례 조회",
             did=f"조문 {len(queries)}개를 찾아 {len(auth_list)}개 원문 확인 (사건 내용은 보내지 않음)"
-            + (f". 못 찾음: {', '.join(not_found)}" if not_found else ""),
-            status="failed" if lookup_failed and not auth_list else "done",
+            + (f". 못 찾음: {', '.join(not_found)}" if not_found else "")
+            + (f". 연결 실패: {', '.join(failed)}" if failed else ""),
+            status="failed" if not auth_list and (failed or not_found) else "done",
         )
     )
 
@@ -263,11 +276,20 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         review.split_sentences(checked.reply, checked.todo),
         review.pick_articles(auth_list, [c.id for c in checked.citations]),
     )
+    v = verify.verify(len(queries), len(auth_list), len(failed) + len(not_found),
+                      len(checked.citations), checked.removed, rv)
+    if v.law != "done":  # 원문을 다 못 받았으면 확인 안 된 기한을 말하지 않는다
+        checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
+        checked.todo = [t for t in checked.todo if verify.drop_unbacked_deadlines(t, auth_list)]
     if cut:
         checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
         rv = review.mark_incomplete(rv)
     if rv.status != "off":
         did, st = review.step_text(rv)
+        if rv.status == "passed" and v.overall == "held":
+            did, st = f"다른 AI({rv.reviewer})가 살폈지만 확인된 법령 근거가 없어 검증 보류", "skipped"
+        if cut:
+            v.review, v.overall = "held", "held"
         steps.append(AgentStep(name="교차검토", did=did, status=st))
 
     doc_hint = "이의신청서" if req.event == "notice" and stage == "police" else DOC_HINT[stage]
@@ -290,4 +312,5 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         type_help=fraud_types.help_for(ftype) if early else [],
         tips_by_ai=tips_by_ai,
         review=rv,
+        verification=v,
     )

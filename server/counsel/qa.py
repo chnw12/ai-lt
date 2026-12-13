@@ -13,14 +13,14 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check, korean, review
+from . import citation_check, korean, review, verify
 from .korean import KOREAN_ONLY
 from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
-from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block
+from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block, lookup
 from .redact import redact
 from .router import get_law_source, get_llm, get_reviewer
-from .schemas import DISCLAIMER, Citation, ReviewResult, Stage
+from .schemas import DISCLAIMER, Citation, ReviewResult, Stage, Verification
 
 
 class QaTurn(BaseModel):
@@ -41,6 +41,7 @@ class AskResponse(BaseModel):
     scope: Literal["general", "my_case", "off_topic"]
     removed_claims: int
     review: ReviewResult | None = None
+    verification: Verification | None = None
     disclaimer: str = DISCLAIMER
 
 
@@ -130,18 +131,14 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     for query in plan.search_queries[:3] + topic_queries(q):
         if query not in queries:
             queries.append(query)
-    for query in queries[:7]:
-        query = normalize_query(RENAMED.get(redact(query)[0].strip(), query))
-        if not query or "■" in query:
-            continue
-        try:
-            found = await laws.search(query, limit=2)
-            if not found:
-                log.warning("질문 채팅 조문 없음: %s", query)
-            for a in found:
-                auths.setdefault(a.id, a)
-        except Exception as e:  # 조회 실패는 답을 막지 않지만 로그에는 남긴다(법령 이름·오류 종류만)
-            log.warning("질문 채팅 조회 오류: %s → %s", query, type(e).__name__)
+    asked = [x for x in (RENAMED.get(redact(q_)[0].strip(), q_) for q_ in queries[:7]) if x and "■" not in x]
+    found, failed = await lookup(laws, asked, limit=2)
+    auths.update(found)
+    missing = len(failed)
+    for x in asked:
+        if x not in failed and "law:" + ":".join(normalize_query(x).rsplit(" ", 1)) not in auths:
+            log.warning("질문 채팅 조문 없음: %s", x)
+            missing += 1
     # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
     if not auths and hasattr(laws, "search_topic"):
         for law, kws in topic_searches(q):
@@ -152,6 +149,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
                 for a in found:
                     auths.setdefault(a.id, a)
             except Exception as e:
+                missing += 1
                 log.warning("질문 채팅 주제 조회 오류: %s → %s", law, type(e).__name__)
     auth_list = list(auths.values())[:6]
 
@@ -169,7 +167,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
     rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
                                  review.pick_articles(auth_list, [c.id for c in checked.citations]))
+    needs_law = bool(asked) or bool(topic_searches(q))
+    v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
+                      len(checked.citations), checked.removed, rv)
+    if needs_law and v.law != "done":
+        checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
+    if not needs_law and not auth_list:  # 대조할 것이 없는 일반 안내는 '해당 없음'
+        rv = ReviewResult(status="off")
+        v.review = "none"
     if cut:
+        v.review, v.overall = "held", "held"
         checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
         rv = review.mark_incomplete(rv)
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
@@ -180,6 +187,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         scope=scope,  # type: ignore[arg-type]
         removed_claims=checked.removed,
         review=rv,
+        verification=v,
     )
 
 

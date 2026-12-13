@@ -9,12 +9,15 @@ AI 는 여기서 받은 조문 원문 안의 문장만 인용할 수 있다 (cit
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import logging
 import os
 import re
 import shlex
+import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 import httpx
@@ -50,6 +53,40 @@ class Authority:
     title: str  # 예: "형사소송법 제260조(재정신청)"
     text: str  # 조문 원문
     url: str | None = None
+
+
+class LawLookupError(RuntimeError):
+    """조회 자체가 실패함 (조문이 없는 것과 다르다). kind: timeout | network | rate_limit | server | http | parse"""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+RETRY_WAITS = (0.5, 1.5)  # 일시 오류만 두 번 더
+ATTEMPT_TIMEOUT = 10.0
+CACHE_SECONDS = 6 * 3600
+_KST = timezone(timedelta(hours=9))
+
+
+def _today() -> str:
+    return datetime.now(_KST).date().isoformat()
+
+
+class _Cache:
+    """성공한 조회만 담는다. 6시간이 지나거나 날짜(KST)가 바뀌면 다시 받는다 — 시행일 0시에 바뀐 법이 반영되게."""
+
+    def __init__(self) -> None:
+        self._d: dict = {}
+
+    def get(self, key):
+        hit = self._d.get(key)
+        if hit and hit[1] == _today() and time.monotonic() - hit[2] < CACHE_SECONDS:
+            return True, hit[0]
+        return False, None
+
+    def put(self, key, value) -> None:
+        self._d[key] = (value, _today(), time.monotonic())
 
 
 class LawSource(Protocol):
@@ -147,22 +184,56 @@ class LawGoKrSource:
 
     def __init__(self, oc: str | None = None, client: httpx.AsyncClient | None = None) -> None:
         self._oc = oc or os.environ["LAW_OC"]
-        self._client = client or httpx.AsyncClient(timeout=15)
-        self._mst_cache: dict[str, str | None] = {}
+        self._client = client or httpx.AsyncClient(timeout=ATTEMPT_TIMEOUT)  # 서버가 뜨는 동안 하나를 계속 쓴다
+        self._mst_cache = _Cache()
+        self._locks: dict[str, asyncio.Lock] = {}
         self._official: dict[str, str] = {}  # 찾는 이름 → 법제처가 돌려준 정식 이름 (화면·인용에는 이 이름을 쓴다)
-        self._law_cache: dict[str, list[dict]] = {}
+        self._law_cache = _Cache()
         self._info: dict[str, dict] = {}  # MST → 기본정보(시행일자 등). 점검 도구용
+
+    async def _get(self, path: str, params: dict, top: str, what: str) -> dict:
+        """일시 오류는 다시 시도. 실패는 LawLookupError 로 알리고 아무것도 캐시하지 않는다.
+        로그에는 법령 이름(what)·오류 종류·상태코드·걸린 시간만 남긴다."""
+        attempts = len(RETRY_WAITS) + 1
+        for n in range(1, attempts + 1):
+            started, status, retry = time.monotonic(), "-", True
+            try:
+                r = await self._client.get(f"{self.BASE}/{path}", params=params)
+                status = r.status_code
+                if r.status_code == 429:
+                    kind = "rate_limit"
+                elif r.status_code >= 500:
+                    kind = "server"
+                elif r.status_code != 200:
+                    kind, retry = "http", False
+                else:
+                    try:
+                        body = r.json()
+                        doc = body.get(top) if isinstance(body, dict) else None
+                    except ValueError:
+                        doc = None
+                    if isinstance(doc, dict):
+                        return doc
+                    kind = "parse"  # 200 인데 안내 페이지·오류 글이 오는 경우
+            except httpx.TimeoutException:
+                kind = "timeout"
+            except httpx.TransportError:
+                kind = "network"
+            log.warning("법제처 조회 실패 [%s] %s 상태=%s 시도 %d/%d %.1f초",
+                        kind, what, status, n, attempts, time.monotonic() - started)
+            if not retry or n == attempts:
+                raise LawLookupError(kind)
+            await asyncio.sleep(RETRY_WAITS[n - 1])
 
     async def _search_laws(self, query: str) -> list[dict]:
         out: list[dict] = []
         for page in range(1, 4):
-            r = await self._client.get(
-                f"{self.BASE}/lawSearch.do",
-                params={"OC": self._oc, "target": "law", "type": "JSON", "query": query,
-                        "display": 100, "page": page},
+            doc = await self._get(
+                "lawSearch.do",
+                {"OC": self._oc, "target": "law", "type": "JSON", "query": query, "display": 100, "page": page},
+                "LawSearch", f"법령 검색={query}",
             )
-            r.raise_for_status()
-            laws = _as_list(r.json().get("LawSearch", {}).get("law"))
+            laws = _as_list(doc.get("law"))
             out += laws
             if len(laws) < 100:
                 break
@@ -172,8 +243,9 @@ class LawGoKrSource:
         """법령 이름이 같은 현행 법령의 일련번호.
         "검찰청법" 처럼 이름이 다른 법령 이름 안에 들어가면 엉뚱한 법령이 먼저 나와서, 여러 쪽을 넘겨 보며 찾는다.
         정확히 같은 이름이 없으면(띄어쓰기·'피해 방지' 같은 표기 차이) 가장 비슷한 이름을 쓴다(시행령·시행규칙 제외)."""
-        if law_name in self._mst_cache:
-            return self._mst_cache[law_name]
+        hit, cached = self._mst_cache.get(law_name)
+        if hit:
+            return cached
         want = law_name.replace(" ", "")
         mst = None
         words = law_name.split()
@@ -198,22 +270,28 @@ class LawGoKrSource:
                 break
         if not mst:
             log.warning("법제처에서 법령을 못 찾음: %s", law_name)
-        self._mst_cache[law_name] = mst
+        self._mst_cache.put(law_name, mst)  # 검색이 정상이었을 때만 여기까지 온다
         return mst
 
     async def _articles(self, mst: str) -> list[dict]:
-        if mst not in self._law_cache:
-            r = await self._client.get(
-                f"{self.BASE}/lawService.do",
-                params={"OC": self._oc, "target": "law", "type": "JSON", "MST": mst},
+        async with self._locks.setdefault(mst, asyncio.Lock()):  # 같은 법을 동시에 여러 번 내려받지 않는다
+            hit, cached = self._law_cache.get(mst)
+            if hit:
+                return cached
+            doc = await self._get(
+                "lawService.do", {"OC": self._oc, "target": "law", "type": "JSON", "MST": mst},
+                "법령", f"법령 본문 MST={mst}",
             )
-            r.raise_for_status()
-            doc = r.json().get("법령", {})
             if isinstance(doc.get("기본정보"), dict):
                 self._info[mst] = doc["기본정보"]
-            units = _as_list(doc.get("조문", {}).get("조문단위"))
-            self._law_cache[mst] = [u for u in units if u.get("조문여부", "조문") == "조문"]
-        return self._law_cache[mst]
+            arts = doc.get("조문")
+            units = _as_list(arts.get("조문단위")) if isinstance(arts, dict) else []
+            units = [u for u in units if u.get("조문여부", "조문") == "조문"]
+            if not units:  # 본문이 빈 응답은 "조문 없음"이 아니라 실패다. 캐시하지 않는다
+                log.warning("법제처 조회 실패 [parse] 법령 본문 MST=%s 조문 0개", mst)
+                raise LawLookupError("parse")
+            self._law_cache.put(mst, units)
+            return units
 
     def _authority(self, law: str, u: dict) -> Authority:
         """id 는 찾은 이름(law) 기준으로 두고(조회 결과 대조용), 사용자에게 보이는 제목·주소는 법제처 정식 이름으로."""

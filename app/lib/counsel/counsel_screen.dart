@@ -28,6 +28,7 @@ import '../widgets/pixel_office_banner.dart';
 import 'counsel_api.dart';
 import 'redactor.dart';
 import 'review_box.dart';
+import 'verification_box.dart';
 
 /// 1:1 상담 화면 (목업 V1-Counsel).
 /// 보는 방식만 두 가지: 도트 상담실 / 글로만 보기. 바꿔도 입력한 내용은 그대로.
@@ -447,6 +448,23 @@ class _CounselScreenState extends State<CounselScreen> {
           _notice = true;
           _step = _Step.story;
         });
+    }
+  }
+
+  /// 법령 조회가 덜 됐을 때 같은 이야기를 다시 확인한다 (사용자가 눌렀을 때만)
+  Future<void> _retryLaw() async {
+    if (_reanalyzing || _sentText.isEmpty) return;
+    setState(() => _reanalyzing = true);
+    try {
+      final ans = await _api.ask(await _buildRequest(_sentText, notice: _answeredNotice));
+      if (mounted) setState(() => _answer = ans);
+    } on CounselApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('다시 확인하지 못했어요. 지금 답은 그대로예요. (${e.message})')));
+      }
+    } finally {
+      if (mounted) setState(() => _reanalyzing = false);
     }
   }
 
@@ -987,15 +1005,10 @@ class _CounselScreenState extends State<CounselScreen> {
               ),
           ]),
         )),
+      _gap(VerificationBox(a.verification, onRetry: _reanalyzing ? null : _retryLaw)),
       _gap(FoldCard(
         title: '답변 검토 내역',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (final line in _reviewSummary(a))
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('· $line', style: const TextStyle(fontSize: 15, height: 1.5)),
-            ),
-          const SizedBox(height: 4),
           ExpansionTile(
             title: const Text('상세 검토 과정 보기', style: TextStyle(fontSize: 14)),
             tilePadding: EdgeInsets.zero,
@@ -1026,24 +1039,6 @@ class _CounselScreenState extends State<CounselScreen> {
         child: Text(a.disclaimer,
             style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5)),
       ),
-    ];
-  }
-
-  /// 일반 사용자에게 보이는 짧은 검토 내역 (모델 이름 등은 상세에만)
-  List<String> _reviewSummary(CounselAnswer a) {
-    String? laws;
-    for (final s in a.howMade) {
-      laws ??= RegExp(r'(\d+)개 원문 확인').firstMatch(s.did)?.group(1);
-    }
-    return [
-      if (laws != null) '법령 원문 $laws개 조회',
-      '인용 근거 ${a.citations.length}개 확인',
-      switch (a.review?.status) {
-        'passed' => '추가 AI 검토 완료',
-        'flagged' => '추가 AI 검토에서 확인할 문장이 있어요 (아래)',
-        'pending' => '추가 AI 검토는 이번에 못 했어요',
-        _ => '추가 AI 검토는 하지 않았어요',
-      },
     ];
   }
 

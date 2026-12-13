@@ -84,6 +84,18 @@ class ReviewResult(BaseModel):
     reason: str = ""  # pending 일 때 이유 (사람이 읽는 말)
 
 
+Check = Literal["done", "partial", "failed", "held", "none"]  # 완료·일부 확인·확인 실패·검토 보류·해당 없음
+
+
+class Verification(BaseModel):
+    answer: Check = "done"
+    law: Check = "none"
+    law_count: int = 0
+    citation: Check = "none"
+    review: Check = "none"
+    overall: Check = "none"
+
+
 class CounselResponse(BaseModel):
     stage: Stage
     stage_label: str
@@ -100,5 +112,6 @@ class CounselResponse(BaseModel):
     type_tips: list[str] = Field(default_factory=list)  # 유형별 먼저 챙길 것 (규칙. tips_by_ai 면 AI 가 정리)
     type_help: list[dict] = Field(default_factory=list)  # 유형별 도움받을 곳 [{name, contact, what}]
     tips_by_ai: bool = False  # True 면 앱에 "AI가 정리한 안내" 표시
-    review: ReviewResult | None = None  # 교차검토 (다른 회사 AI). 꺼져 있으면 status="off"
+    review: ReviewResult | None = None
+    verification: Verification | None = None  # 교차검토 (다른 회사 AI). 꺼져 있으면 status="off"
     disclaimer: str = DISCLAIMER

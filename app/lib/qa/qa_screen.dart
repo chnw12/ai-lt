@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../counsel/counsel_api.dart';
 import '../counsel/review_box.dart';
+import '../counsel/verification_box.dart';
 import '../counsel/redactor.dart';
 import '../widgets/send_preview.dart';
 import '../data/models.dart';
@@ -115,6 +116,8 @@ class _QaScreenState extends State<QaScreen> {
       _toEnd();
     }
   }
+
+  void _retryLaw() => _send(_lastQuestion!);
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scroll.hasClients) {
@@ -238,7 +241,12 @@ class _QaScreenState extends State<QaScreen> {
             Text('· ${c.title}: "${c.quote}"',
                 style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5)),
         ],
-        if (a?.review != null)
+        if (a != null && a.verification.overall != 'none')
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: VerificationBox(a.verification, onRetry: _busy || _lastQuestion == null ? null : _retryLaw)),
+        // 고칠 문장이 있을 때만 검토 글을 편다 ("문제 없음" 문구는 위 상태 칸이 대신한다)
+        if (a?.review?.status == 'flagged')
           Padding(padding: const EdgeInsets.only(top: 6), child: ReviewBox(a!.review!)),
         if (a != null)
           Padding(
