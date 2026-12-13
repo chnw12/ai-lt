@@ -24,17 +24,34 @@ class PixelOfficeBanner extends StatelessWidget {
           border: Border.all(color: AppColors.border),
           borderRadius: BorderRadius.circular(AppRadius.banner),
         ),
-        // 390x392 도트 장면을 가로폭에 맞추고 책상 높이 근처만 보이게 자른다
-        child: FittedBox(
-          fit: BoxFit.cover,
-          alignment: const Alignment(0, 0.02), // 상담사 얼굴과 책상이 같이 보이게
-          clipBehavior: Clip.hardEdge,
-          child: SizedBox(
-            width: CounselRoom.designW,
-            height: CounselRoom.designH,
-            child: CounselRoom(mood: mood, nodKey: nodKey),
-          ),
-        ),
+        // 390x392 도트 장면에서 상담사 머리~책상(y 118~286)만 보이게. 캐릭터는 작게, 잘리지 않게.
+        child: LayoutBuilder(builder: (context, c) {
+          const top = 118.0, visible = 168.0;
+          final scale = h / visible;
+          final sceneW = CounselRoom.designW * scale;
+          return Stack(clipBehavior: Clip.hardEdge, children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: -top * scale,
+              height: CounselRoom.designH * scale,
+              child: CounselRoomFill(floorTop: 270 * scale),
+            ),
+            Positioned(
+              left: (c.maxWidth - sceneW) / 2,
+              top: -top * scale,
+              width: sceneW,
+              height: CounselRoom.designH * scale,
+              child: FittedBox(
+                child: SizedBox(
+                  width: CounselRoom.designW,
+                  height: CounselRoom.designH,
+                  child: CounselRoom(mood: mood, nodKey: nodKey),
+                ),
+              ),
+            ),
+          ]);
+        }),
       ),
     );
   }

@@ -14,15 +14,15 @@ Widget _wrap(Widget w) => MaterialApp(
     );
 
 void main() {
-  testWidgets('홈: 긴급 대응이 상담 시작하기보다 위에 있고 세 가지 입구와 하단 메뉴가 있다', (t) async {
+  testWidgets('홈: 긴급 대응이 새 상담보다 위에 있고 세 가지 입구와 하단 메뉴가 있다', (t) async {
     await t.binding.setSurfaceSize(const Size(360, 800));
     await t.pumpWidget(_wrap(const HomeScreen()));
     await t.pump();
     final em = t.getTopLeft(find.text('긴급 대응')).dy;
-    final start = t.getTopLeft(find.text('상담 시작하기')).dy;
+    final start = t.getTopLeft(find.text('새로운 사건 상담하기')).dy;
     expect(em < start, isTrue);
-    expect(find.text('이어하기 (불러오기)'), findsOneWidget);
-    expect(find.text('궁금한 것만 물어보기'), findsOneWidget);
+    expect(find.text('새로운 사건 상담하기'), findsOneWidget);
+    expect(find.text('간단한 질문하기'), findsOneWidget);
     for (final l in ['홈', '내 사건', '상담', '서류 작성']) {
       expect(find.text(l), findsOneWidget);
     }

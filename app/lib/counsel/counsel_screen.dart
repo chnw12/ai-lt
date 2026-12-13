@@ -40,7 +40,11 @@ class CounselScreen extends StatefulWidget {
     this.caseId,
     this.startTextOnly = false,
     this.guideApi, // 질문 채팅으로 이어갈 때 쓰는 API (테스트용으로 바꿀 수 있게)
+    this.justScammed = false,
   });
+
+  /// 긴급 대응에서 넘어온 경우: 상황을 다시 묻지 않고 바로 이야기 적기부터
+  final bool justScammed;
 
   final CounselApi? api;
   final CaseRepository? repo; // 있으면 "내 사건 기록"을 같이 보냄
@@ -78,6 +82,8 @@ class _CounselScreenState extends State<CounselScreen> {
   int _nod = 0; // 내가 말할 때마다 +1 → 상담사가 끄덕임
   final List<String> _typed = []; // 내가 직접 적은 말 (서류 초안 재료, 기기 안에만)
   bool _answeredNotice = false; // 마지막 답변이 통지서 기준이었는지
+  String _sentText = ''; // 마지막으로 확인을 맡긴 (가린) 글. 유형 바꿔 다시 확인할 때 쓴다
+  double _answerOffset = 0; // 답변을 떠날 때의 스크롤 위치
   String? _fraudType; // 사용자가 고른 사기 유형 (null/'' 이면 서버 AI가 고름)
   final _answerKey = GlobalKey(); // 답변이 오면 답변 맨 위가 보이게 스크롤
   String? _resumeTitle; // 이어하기로 연 사건 이름 (있으면 첫 인사 대신 이어서 묻기)
@@ -87,6 +93,10 @@ class _CounselScreenState extends State<CounselScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.justScammed) {
+      _step = _Step.story;
+      _log.add(_Msg(true, '방금 피해를 알았어요'));
+    }
     _loadResumed();
   }
 
@@ -214,6 +224,8 @@ class _CounselScreenState extends State<CounselScreen> {
       setState(() {
         _answer = ans;
         _answeredNotice = _notice;
+        _sentText = masked;
+        _answerOffset = 0;
         _step = _Step.answer;
         _pending = '';
         _notice = false;
@@ -261,9 +273,13 @@ class _CounselScreenState extends State<CounselScreen> {
           _step = _Step.story;
         });
       case _Step.answer:
-        setState(() => _step = _Step.story);
+        _confirmLeaveAnswer();
       case _Step.story:
-        if (_notice) {
+        if (_answer != null) {
+          _backToAnswer(); // 받은 답변이 있으면 언제나 그 답변으로
+        } else if (widget.justScammed) {
+          Navigator.of(context).pop(); // 긴급 대응 화면으로
+        } else if (_notice) {
           setState(() => _notice = false);
         } else {
           _restart();
@@ -273,12 +289,49 @@ class _CounselScreenState extends State<CounselScreen> {
     }
   }
 
+  /// 답변 화면에서 다른 입력으로 넘어가기 전에 스크롤 위치를 기억한다
+  void _leaveAnswer() {
+    if (_step == _Step.answer && _scroll.hasClients) _answerOffset = _scroll.offset;
+  }
+
+  void _backToAnswer() {
+    setState(() {
+      // 보내지 않고 그만둔 "통지서를 받았어요" 말풍선은 지운다
+      if (_notice && _log.isNotEmpty && _log.last.text == '통지서를 받았어요') _log.removeLast();
+      _notice = false;
+      _pending = '';
+      _error = null;
+      _input.clear();
+      _step = _Step.answer;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_answerOffset.clamp(0, _scroll.position.maxScrollExtent).toDouble());
+      }
+    });
+  }
+
+  Future<void> _confirmLeaveAnswer() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('처음으로 돌아갈까요?'),
+        content: const Text('지금 보는 상담 답변은 다시 볼 수 없어요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('답변 계속 보기')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('처음으로')),
+        ],
+      ),
+    );
+    if (leave == true && mounted) _restart();
+  }
+
   bool _reanalyzing = false; // 유형을 바꿔 다시 분석하는 중 (중복 호출 막기)
 
   /// 답변을 받은 뒤 사기 유형을 바꿔 같은 이야기를 다시 확인한다.
   /// 다시 맡기기 전에 한 번 더 묻고, 실패하면 지금 답을 그대로 둔다.
   Future<void> _changeTypeAndRetry() async {
-    if (_reanalyzing || _preview == null || _answer == null) return;
+    if (_reanalyzing || _sentText.isEmpty || _answer == null) return;
     final k = await showFraudTypePicker(context, current: _fraudType);
     if (k == null || !mounted || k == (_fraudType ?? '')) return;
     final ok = await showDialog<bool>(
@@ -299,7 +352,7 @@ class _CounselScreenState extends State<CounselScreen> {
     setState(() => _reanalyzing = true);
     try {
       final ans = await _api.ask(
-          await _buildRequest(_preview!.text, notice: _answeredNotice, fraudType: k));
+          await _buildRequest(_sentText, notice: _answeredNotice, fraudType: k));
       if (!mounted) return;
       setState(() {
         _answer = ans;
@@ -314,6 +367,49 @@ class _CounselScreenState extends State<CounselScreen> {
       }
     } finally {
       if (mounted) setState(() => _reanalyzing = false);
+    }
+  }
+
+  /// 결과·통지서 관련 입구를 한곳에
+  Future<void> _openNoticeMenu(bool trialLike) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.background,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _gap(SelectionCard(
+                icon: Icons.checklist_rounded,
+                title: '받은 결과 고르기',
+                onTap: () => Navigator.pop(c, 'pick'))),
+            _gap(SelectionCard(
+                icon: Icons.content_paste_rounded,
+                title: '통지서 문구 그대로 적기',
+                onTap: () => Navigator.pop(c, 'text'))),
+            if (trialLike)
+              _gap(SelectionCard(
+                  icon: Icons.search_rounded,
+                  title: '내 사건 조회로 지금 상황 가져오기',
+                  onTap: () => Navigator.pop(c, 'status'))),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    _leaveAnswer();
+    switch (pick) {
+      case 'pick':
+        await _openFollowup();
+      case 'status':
+        await _openStatusRead();
+      case 'text':
+        _say('통지서를 받았어요');
+        setState(() {
+          _notice = true;
+          _step = _Step.story;
+        });
     }
   }
 
@@ -404,6 +500,8 @@ class _CounselScreenState extends State<CounselScreen> {
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
           ),
+          // 아래에 하단 메뉴가 있는 화면에서는 위쪽 홈을 뺀다
+          if (_step != _Step.start)
           TextButton(
             onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
             style: TextButton.styleFrom(
@@ -479,7 +577,6 @@ class _CounselScreenState extends State<CounselScreen> {
         title: _fraudType == null
             ? '사기 유형 고르기 (선택)'
             : '유형: ${_fraudType!.isEmpty ? '상담사가 분류' : fraudTypeLabel(_fraudType)} (바꾸기)',
-        subtitle: _fraudType == null ? '안 골라도 돼요' : null,
         onTap: _pickType,
       ),
     ];
@@ -540,7 +637,7 @@ class _CounselScreenState extends State<CounselScreen> {
             _chip(
                 _fraudType == null
                     ? '사기 유형 고르기 (선택)'
-                    : '유형: ${_fraudType!.isEmpty ? '상담사가 분류' : fraudTypeLabel(_fraudType)} (바꾸기)',
+                    : '유형 바꾸기',
                 _pickType),
           // 시연용 가상 사건 예시 (입력칸에 넣기만, 보내기는 직접)
           if (_answer == null &&
@@ -773,25 +870,14 @@ class _CounselScreenState extends State<CounselScreen> {
           subtitle: '지금: ${(_fraudType != null && _fraudType!.isNotEmpty) ? (fraudTypeLabel(_fraudType) ?? '') : (_answer?.fraudLabel ?? '상담사가 분류')}',
           onTap: _changeTypeAndRetry)),
       _gap(SelectionCard(
-          icon: Icons.mail_outline_rounded, title: '결과나 통지서를 받았어요', onTap: _openFollowup)),
-      _gap(SelectionCard(
-          icon: Icons.content_paste_rounded,
-          title: '통지서 문구 그대로 적기',
-          onTap: () {
-            _say('통지서를 받았어요');
-            setState(() {
-              _notice = true;
-              _step = _Step.story;
-            });
-          })),
+          icon: Icons.mail_outline_rounded,
+          title: '결과나 통지서를 받았어요',
+          onTap: () => _openNoticeMenu(trialLike))),
       if (trialLike)
         _gap(SelectionCard(
             icon: Icons.payments_outlined,
             title: '상대가 돈을 안 줄 때 (강제집행 안내)',
             onTap: _openEnforcement)),
-      if (trialLike)
-        _gap(SelectionCard(
-            icon: Icons.search_rounded, title: '내 사건 조회로 지금 상황 가져오기', onTap: _openStatusRead)),
       if (widget.repo != null && _caseId != null)
         _gap(SelectionCard(
             icon: Icons.image_outlined,
@@ -810,7 +896,7 @@ class _CounselScreenState extends State<CounselScreen> {
       const SizedBox(height: 8),
       // 7. 도움받을 곳 · 법률 근거 · AI 처리 설명 (접고 펼치기)
       _gap(FoldCard(
-        title: a.typeHelp.isNotEmpty ? '이 유형에서 도움받을 곳' : '도움받을 곳',
+        title: '도움받을 곳',
         initiallyOpen: true,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final h in a.typeHelp)
@@ -844,13 +930,11 @@ class _CounselScreenState extends State<CounselScreen> {
                 ]),
               ),
             ),
-          if (a.typeHelp.isNotEmpty)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text('누르면 번호·주소가 복사돼요.',
-                  style: TextStyle(fontSize: 13, color: AppColors.textDisabled)),
-            ),
-          HelpAgencies(stage: _stage, generalOnly: a.typeHelp.isNotEmpty),
+          HelpAgencies(
+              stage: _stage,
+              generalOnly: a.typeHelp.isNotEmpty,
+              flat: true,
+              skip: {for (final h in a.typeHelp) h.$2}),
         ]),
       )),
       if (a.citations.isNotEmpty)
@@ -866,27 +950,62 @@ class _CounselScreenState extends State<CounselScreen> {
           ]),
         )),
       _gap(FoldCard(
-        title: '이 답은 어떻게 나왔나요?',
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final s in a.howMade)
+        title: '답변 검토 내역',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final line in _reviewSummary(a))
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: s.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  TextSpan(text: ' · ${s.did}${s.status == 'failed' ? ' (실패)' : ''}'),
-                ]),
-                style: const TextStyle(fontSize: 14, height: 1.5),
-              ),
+              child: Text('· $line', style: const TextStyle(fontSize: 15, height: 1.5)),
             ),
-          if (a.review != null) ...[const SizedBox(height: 10), ReviewBox(a.review!)],
+          const SizedBox(height: 4),
+          ExpansionTile(
+            title: const Text('상세 검토 과정 보기', style: TextStyle(fontSize: 14)),
+            tilePadding: EdgeInsets.zero,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            expandedAlignment: Alignment.centerLeft,
+            children: [
+              for (final s in a.howMade)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: s.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      TextSpan(text: ' · ${s.did}${s.status == 'failed' ? ' (실패)' : ''}'),
+                    ]),
+                    style: const TextStyle(fontSize: 14, height: 1.5),
+                  ),
+                ),
+            ],
+          ),
         ]),
       )),
+      // 고칠 문장이 있을 때만 접지 않고 보여준다
+      if (a.review != null && a.review!.status == 'flagged') _gap(ReviewBox(a.review!)),
       Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Text(a.disclaimer,
             style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5)),
       ),
+    ];
+  }
+
+  /// 일반 사용자에게 보이는 짧은 검토 내역 (모델 이름 등은 상세에만)
+  List<String> _reviewSummary(CounselAnswer a) {
+    String? laws;
+    for (final s in a.howMade) {
+      laws ??= RegExp(r'(\d+)개 원문 확인').firstMatch(s.did)?.group(1);
+    }
+    return [
+      if (laws != null) '법령 원문 $laws개 조회',
+      '인용 근거 ${a.citations.length}개 확인',
+      switch (a.review?.status) {
+        'passed' => '추가 AI 검토 완료',
+        'flagged' => '추가 AI 검토에서 확인할 문장이 있어요 (아래)',
+        'pending' => '추가 AI 검토는 이번에 못 했어요',
+        _ => '추가 AI 검토는 하지 않았어요',
+      },
     ];
   }
 

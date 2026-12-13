@@ -174,7 +174,7 @@ class _QaScreenState extends State<QaScreen> {
           SizedBox(height: 6),
           Text(
               '· 할 수 있어요: 절차·용어 설명, 어디에 무엇을 내는지\n'
-              '· 못 해요: 내 사건이 어떻게 될지 판단 (그건 "상담 시작하기"로)\n'
+              '· 못 해요: 내 사건이 어떻게 될지 판단 (그건 "새로운 사건 상담하기"로)\n'
               '· 이름·전화번호·계좌는 ■■■ 로 가린 뒤 보내요',
               style: TextStyle(fontSize: 14, height: 1.7, color: AppColors.textSecondary)),
         ]),

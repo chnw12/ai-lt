@@ -39,7 +39,11 @@ List<Agency> agenciesFor(CaseStage? stage) => [
 
 /// 접었다 펴는 "무료로 도움받을 곳" 칸. 번호를 누르면 복사된다.
 class HelpAgencies extends StatefulWidget {
-  const HelpAgencies({super.key, this.stage, this.initiallyOpen = false, this.generalOnly = false});
+  const HelpAgencies({super.key, this.stage, this.initiallyOpen = false, this.generalOnly = false, this.flat = false, this.skip = const {}});
+  /// true 면 접는 칸 없이 줄만 (다른 목록에 이어 붙일 때)
+  final bool flat;
+  /// 이미 보여 준 번호·주소는 빼고
+  final Set<String> skip;
   final CaseStage? stage;
   final bool initiallyOpen;
   /// true 면 모든 단계에 맞는 곳(법률구조공단 등)만. 상담 답에 유형별 도움받을 곳이 따로 있을 때 겹치지 않게.
@@ -56,11 +60,14 @@ class _HelpAgenciesState extends State<HelpAgencies> {
   Widget build(BuildContext context) {
     final list = [
       for (final a in agenciesFor(widget.stage))
-        if (!widget.generalOnly || a.stages == null) a
+        if ((!widget.generalOnly || a.stages == null) && !widget.skip.contains(a.contact)) a
     ];
     return Container(
-      decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+      decoration: widget.flat
+          ? null
+          : BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!widget.flat)
         Semantics(
           button: true,
           expanded: _open,
@@ -75,7 +82,7 @@ class _HelpAgenciesState extends State<HelpAgencies> {
             ),
           ),
         ),
-        if (_open) ...[
+        if (_open || widget.flat) ...[
           for (final a in list)
             InkWell(
               onTap: () async {
@@ -101,7 +108,10 @@ class _HelpAgenciesState extends State<HelpAgencies> {
                     ]),
                   ),
                   const SizedBox(width: 8),
-                  Text(a.contact, style: const TextStyle(fontSize: 14, color: Px.blue)),
+                  Flexible(
+                    child: Text(a.contact,
+                        textAlign: TextAlign.right, style: const TextStyle(fontSize: 14, color: Px.blue)),
+                  ),
                 ]),
               ),
             ),

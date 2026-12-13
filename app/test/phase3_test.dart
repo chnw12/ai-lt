@@ -371,7 +371,7 @@ void main() {
       await t.tap(find.text('파일 고르기 (PDF 등)'));
       await _settle(t);
       expect(find.text('파일'), findsOneWidget);
-      expect(find.text('폰 안에 암호화 보관'), findsOneWidget);
+      expect(find.text('보관 완료'), findsOneWidget);
       await t.tap(find.byTooltip('지우기'));
       await _settle(t);
       expect(find.text('이 증거를 지울까요?'), findsOneWidget);

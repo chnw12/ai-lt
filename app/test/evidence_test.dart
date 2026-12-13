@@ -85,7 +85,7 @@ void main() {
     final v = await checkEvidencePhoto(Uint8List(1),
         reader: _Reader('12월 3일 이체 350,000원 보냈습니다 확인'), api: api);
     expect(v.usable, isTrue);
-    expect(v.kind, contains('AI 확인 못 함'));
+    expect(v.note, contains('AI 확인은 못 했어요'));
   });
 
   test('가림 상자는 사진 밖으로 나가지 않고 너무 작아지지 않는다', () {

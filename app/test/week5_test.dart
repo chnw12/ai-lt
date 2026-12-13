@@ -293,7 +293,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('전세사기'));
     await t.pumpAndSettle();
-    expect(find.text('유형: 전세사기 (바꾸기)'), findsOneWidget);
+    expect(find.text('유형 바꾸기'), findsOneWidget);
     await t.enterText(find.byType(TextField), '보증금을 못 받았어요 (가상)');
     await t.tap(find.text('말하기'));
     await t.pumpAndSettle();
@@ -302,8 +302,8 @@ void main() {
     expect(sent!['fraud_type'], 'jeonse');
     expect(find.text('사기 유형: 명의도용 대출'), findsOneWidget);
     expect(find.textContaining('AI가 정리한 안내'), findsOneWidget);
-    await t.scrollUntilVisible(find.text('이 유형에서 도움받을 곳'), 300,
+    await t.scrollUntilVisible(find.text('도움받을 곳'), 300,
         scrollable: find.byType(Scrollable).first);
-    expect(find.text('이 유형에서 도움받을 곳'), findsOneWidget);
+    expect(find.text('도움받을 곳'), findsOneWidget);
   });
 }

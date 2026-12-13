@@ -224,8 +224,7 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
                             ]),
                             SizedBox(height: 6),
                             Text(
-                                '송금 내역·대화 캡처·계약서를 모아 두세요. 파일은 서버로 올라가지 않아요.\n'
-                                '사진은 이름·계좌번호를 상자로 가린 뒤 폰이 글자만 읽어요. 가린 사진은 저장하지 않고, 보관하는 건 원본이에요(경찰에 낼 때 쓰세요).',
+                                '사진·파일은 서버로 올라가지 않아요. 사진에서 읽은 글만 이름·번호를 가려 AI 확인에 보내요. 보관하는 건 원본이에요.',
                                 style: TextStyle(fontSize: 13, height: 1.6, color: AppColors.textSecondary)),
                           ]),
                         ),
@@ -299,7 +298,10 @@ class _EvidenceScreenState extends State<EvidenceScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 11, color: AppColors.textDisabled)),
                     const SizedBox(height: 4),
-                    const StatusBadge('폰 안에 암호화 보관'),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      const StatusBadge('보관 완료'),
+                      StatusBadge(analysisStatus(kind: e.kind, note: e.note, usable: e.usable)),
+                    ]),
                   ]),
                 ),
                 IconButton(
@@ -399,7 +401,10 @@ class EvidenceResultScreen extends StatelessWidget {
                         color: ok ? AppColors.success : AppColors.warningText),
                     const SizedBox(width: 8),
                     Expanded(
-                        child: Text(ok ? '증거로 볼 수 있어요' : '증거로 보기 어려운 사진이에요',
+                        child: Text(
+                            verdict.note.startsWith(kAiFailedNote)
+                                ? 'AI 확인은 못 했어요'
+                                : ok ? '증거로 볼 수 있어요' : '증거로 보기 어려운 사진이에요',
                             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
                   ]),
                   const SizedBox(height: 8),

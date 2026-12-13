@@ -365,6 +365,18 @@ class CounselRoom extends StatelessWidget {
   }
 }
 
+/// 상담실 장면 바깥(배너 양옆)을 같은 벽·바닥 색으로 채운다
+class CounselRoomFill extends StatelessWidget {
+  const CounselRoomFill({super.key, required this.floorTop});
+  final double floorTop;
+
+  @override
+  Widget build(BuildContext context) => Stack(children: [
+        Positioned(left: 0, right: 0, top: 0, height: floorTop, child: CustomPaint(painter: _WallPainter())),
+        Positioned(left: 0, right: 0, top: floorTop, bottom: 0, child: CustomPaint(painter: _FloorPainter())),
+      ]);
+}
+
 class _WallPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {

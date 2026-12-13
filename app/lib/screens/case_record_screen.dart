@@ -93,7 +93,7 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                       const Expanded(
                           child: Text('증거 준비 현황',
                               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-                      Text('${b.evidence.where((e) => e.have).length}/${b.evidence.length}',
+                      Text('보유 ${b.evidence.where((e) => e.have).length}개 / 등록 ${b.evidence.length}개',
                           style: const TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.primary)),
                     ]),
@@ -101,7 +101,7 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                     TaskProgressBar(
                         done: b.evidence.where((e) => e.have).length, total: b.evidence.length),
                     const SizedBox(height: 8),
-                    const Text('내가 가진 증거의 비율이에요. 사건이 해결된 정도가 아니에요.',
+                    const Text('적어 둔 증거 중 내가 가진 수예요. AI 확인 결과나 사건 해결 정도가 아니에요.',
                         style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                   ]),
                 ),

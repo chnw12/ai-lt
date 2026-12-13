@@ -54,7 +54,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
             PrimaryButton(
               label: '내 상황에 맞는 안내 보기',
               arrow: true,
-              onPressed: () => openCounsel(context),
+              onPressed: () => openCounsel(context, justScammed: true),
             ),
             const SizedBox(height: 12),
             const Text('법률 자문이 아니라 절차 안내예요.',
