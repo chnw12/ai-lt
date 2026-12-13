@@ -98,7 +98,7 @@ async def draft(req: DraftRequest, llm: StructuredLLM = Depends(get_llm)) -> Dra
     try:
         out = await llm.ask(SYSTEM, user, DraftOut, max_tokens=2000)
     except LLMBusy:
-        raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 해 주세요.")
+        raise HTTPException(status_code=503, detail="지금 AI가 몰려 있어요(사용량 한도나 과부하). 1분쯤 뒤에 다시 해 주세요.")
     except LLMRefused:
         raise HTTPException(status_code=502, detail="AI 가 이번 초안을 만들지 않았어요. 기기 안 초안을 그대로 써 주세요.")
     except Exception as e:

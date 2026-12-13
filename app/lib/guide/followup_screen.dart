@@ -8,15 +8,17 @@ import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../screens/doc_draft_screen.dart';
 import '../ui/pixel.dart';
+import 'case_progress.dart';
 import 'guide_api.dart';
 import 'help_agencies.dart';
 import 'status_read_screen.dart';
 
 /// 상담 화면으로 돌려주는 값: 다음 단계로 이어서 상담할지
 class FollowupResult {
-  FollowupResult(this.outcome, this.nextStage);
+  FollowupResult(this.outcome, this.nextStage, {this.progress});
   final Outcome outcome;
   final CaseStage? nextStage;
+  final CaseProgress? progress; // 내 사건 조회에서 읽은 재판 진행 상황 (있으면 상담에 이어 저장)
 }
 
 /// 단계에 맞는 결과를 먼저 보여준다
@@ -28,7 +30,7 @@ List<Outcome> outcomesFor(CaseStage stage) {
         Outcome.policeReferred
       ],
     CaseStage.prosecution => [Outcome.prosecutionNoIndict, Outcome.indicted],
-    CaseStage.trial || CaseStage.afterVerdict => [Outcome.verdict],
+    CaseStage.trial || CaseStage.afterVerdict => [Outcome.verdict, Outcome.enforcement],
   };
   return [...first, ...Outcome.values.where((o) => !first.contains(o))];
 }

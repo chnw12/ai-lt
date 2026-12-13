@@ -22,7 +22,9 @@ class _CaseListScreenState extends State<CaseListScreen> {
     _reload();
   }
 
-  void _reload() => setState(() => _cases = widget.repo.listCases());
+  void _reload() => setState(() {
+        _cases = widget.repo.listCases(); // 화살표(=>)로 쓰면 Future 가 반환돼 setState 오류가 난다
+      });
 
   Future<void> _open({int? caseId}) async {
     await Navigator.of(context).push(MaterialPageRoute(

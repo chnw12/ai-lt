@@ -93,7 +93,7 @@ class StatusPick(BaseModel):
 PICK_SYSTEM = (
     "너는 사기 피해자용 절차 안내 앱의 '사건 조회 화면 읽기' 담당이다. 사용자가 경찰·검찰(공소청)·법원 사건 조회 화면이나 "
     "통지 문자를 붙여 넣었다. 지금 사건이 아래 중 어느 결과에 해당하는지 하나만 고른다.\n"
-    + "\n".join(f"- {k}: {v.label}" for k, v in OUTCOMES.items())
+    + "\n".join(f"- {k}: {v.label}" for k, v in OUTCOMES.items() if k != "enforcement")
     + "\n- unknown: 위 어느 것인지 글만으로 확실하지 않음\n"
     "quote 에는 판단 근거가 된 글을 입력에서 한 글자도 바꾸지 말고 그대로 짧게 옮긴다. 추측하지 말고 확실하지 않으면 unknown."
 )
@@ -119,7 +119,7 @@ async def read_status(
         try:
             pick = await llm.ask(PICK_SYSTEM, text, StatusPick, max_tokens=300)
         except LLMBusy:
-            raise HTTPException(status_code=503, detail="지금 AI 사용량이 잠시 꽉 찼어요. 1분쯤 뒤에 다시 시도해 주세요.")
+            raise HTTPException(status_code=503, detail="지금 AI가 몰려 있어요(사용량 한도나 과부하). 1분쯤 뒤에 다시 시도해 주세요.")
         except LLMRefused:
             raise HTTPException(status_code=502, detail="AI 가 이번 글을 읽지 못했어요. 글을 바꿔 다시 시도해 주세요.")
         except Exception as e:

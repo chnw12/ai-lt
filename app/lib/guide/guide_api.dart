@@ -15,7 +15,8 @@ enum Outcome {
   policeReferred('police_referred', '송치 결정', '경찰이 사건을 검사에게 넘겼어요'),
   prosecutionNoIndict('prosecution_no_indict', '불기소 처분', '검사가 재판에 넘기지 않기로 했어요'),
   indicted('indicted', '기소 (재판 시작)', '검사가 상대를 재판에 넘겼어요'),
-  verdict('verdict', '판결 선고', '1심 판결이 나왔어요');
+  verdict('verdict', '판결 선고', '1심 판결이 나왔어요'),
+  enforcement('enforcement', '상대가 돈을 안 줄 때 (강제집행)', '판결·배상명령이 나왔는데 상대가 돈을 안 줘요');
 
   const Outcome(this.code, this.label, this.plain);
   final String code;
@@ -27,6 +28,7 @@ enum Outcome {
         policeNoReferral || policeSuspended || policeReferred => CaseStage.police,
         prosecutionNoIndict || indicted => CaseStage.prosecution,
         verdict => CaseStage.trial,
+        enforcement => CaseStage.afterVerdict,
       };
 }
 

@@ -21,7 +21,7 @@ from .schemas import DISCLAIMER, Citation, Deadline, Stage
 
 Outcome = Literal[
     "police_no_referral", "police_suspended", "police_referred",
-    "prosecution_no_indict", "indicted", "verdict",
+    "prosecution_no_indict", "indicted", "verdict", "enforcement",
 ]
 
 
@@ -120,6 +120,26 @@ OUTCOMES: dict[str, OutcomeInfo] = {
         queries=["소송촉진 등에 관한 특례법 제34조", "형사소송법 제358조"],
         deadline_names={"형사소송법 제358조": "항소 기간 (검사·피고인이 내는 기간, 참고)"},
         next_stage="afterVerdict",
+    ),
+    "enforcement": OutcomeInfo(
+        label="상대가 돈을 안 줄 때 (강제집행)",
+        stage="afterVerdict",
+        means="판결이나 배상명령이 나왔는데도 상대가 돈을 안 줄 때, 법원을 통해 상대 재산에서 직접 받아 내는 절차예요. "
+        "변호사 없이 본인이 신청할 수 있고, 단계마다 법원이 정한 서류를 내요.",
+        todo=[
+            "첫째, 집행 서류 준비: 배상명령이 붙은 유죄판결이 확정되면, 재판을 한 법원에서 판결 정본과 확정증명원·송달증명원을 받고 집행문 부여를 신청하세요.",
+            "둘째, 상대 재산 찾기: 상대 재산을 모르면 법원에 재산명시(재산 목록 내게 하기)와 재산조회를 신청하세요.",
+            "셋째, 압류 신청: 예금·월급 같은 채권은 채권압류·추심명령을, 부동산은 강제경매를 신청하세요.",
+        ],
+        queries=[
+            "소송촉진 등에 관한 특례법 제34조",
+            "민사집행법 제28조",
+            "민사집행법 제61조",
+            "민사집행법 제74조",
+            "민사집행법 제223조",
+            "민사집행법 제78조",
+        ],
+        note="서류·수수료·서식은 법원 민원실(집행관사무소)에서 확인하세요. 아래 근거 조문이 안 나온 단계는 조문을 붙이지 못한 것이니 민원실에 물어보세요.",
     ),
 }
 

@@ -95,6 +95,224 @@ void main() {
     expect(find.text('절차 정보 안내예요.'), findsOneWidget);
   });
 
+  testWidgets('답변 뒤에는 아래 입력 영역을 누르거나 끌어서 접고 펼 수 있다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200,
+            headers: {'content-type': 'application/json'})));
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    expect(find.text('▼ 아래로 접기'), findsNothing); // 답변 전에는 손잡이 없음
+    await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('▼ 아래로 접기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('▲ 입력 펼치기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.fling(find.text('▼ 아래로 접기'), const Offset(0, 80), 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.fling(find.text('▲ 입력 펼치기'), const Offset(0, -80), 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('상담사 질문은 접두어 없이 대화창에 상담사 말로 따로 보인다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final answer = _answer()..['questions'] = ['통지서를 받은 날짜가 언제예요?', '입금 확인증이 있나요?'];
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+            headers: {'content-type': 'application/json'})));
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+    expect(find.text('통지서를 받은 날짜가 언제예요?'), findsNothing); // 답변 전에는 없음
+    await tester.tap(find.text('맞아요, 확인 맡기기'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('통지서를 받은 날짜가 언제예요?'), findsOneWidget);
+    expect(find.text('입금 확인증이 있나요?'), findsOneWidget);
+    expect(find.textContaining('상담사 질문'), findsNothing);
+    // 답변 카드(마지막 안내 문구)보다 아래, 대화창에 나온다
+    expect(tester.getTopLeft(find.text('통지서를 받은 날짜가 언제예요?')).dy,
+        greaterThan(tester.getTopLeft(find.text('절차 정보 안내예요.')).dy));
+  });
+
+  testWidgets('다음 말을 보내도 상담사 질문은 대화창에 한 번만 남고 기록으로 보낸다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    const q = '통지서를 받은 날짜가 언제예요?';
+    final sent = <Map<String, dynamic>>[];
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((req) async {
+          sent.add(jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>);
+          final answer = _answer();
+          if (sent.length > 1) answer['questions'] = <String>[];
+          return http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'});
+        }));
+
+    Future<void> say(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> confirm() async {
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await say('35만원 보냈어요 (가상)');
+    await confirm();
+    expect(find.text(q), findsOneWidget);
+
+    await say('어제 받았어요 (가상)');
+    expect(find.text(q), findsOneWidget);
+    expect(tester.getTopLeft(find.text(q)).dy,
+        lessThan(tester.getTopLeft(find.text('어제 받았어요 (가상)').first).dy));
+
+    await confirm();
+    expect(find.text(q), findsOneWidget);
+    expect(jsonEncode(sent.last).split(q).length - 1, 1);
+  });
+
+  for (final hasQuestion in [true, false]) {
+    testWidgets('답변 뒤 입력칸을 누르면 ${hasQuestion ? '상담사 질문이' : '질문이 없으면 일반 문구가'} 대화창에 보인다',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 9000);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      const q = '통지서를 받은 날짜가 언제예요?';
+      const generic = '더 궁금한 게 있으면 적어 주세요.';
+      final answer = _answer();
+      if (!hasQuestion) answer['questions'] = <String>[];
+      final api = CounselApi(
+          baseUrl: 'https://t.example',
+          client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'})));
+
+      await tester.pumpWidget(_app(CounselScreen(api: api)));
+      await tester.tap(find.text('방금 피해를 알았어요'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '어제');
+      await tester.pumpAndSettle();
+      expect(find.text(q), hasQuestion ? findsOneWidget : findsNothing);
+      expect(find.text(generic), hasQuestion ? findsNothing : findsOneWidget);
+    });
+  }
+
+  testWidgets('보낸 말을 누르면 그때 받은 답변이 창에 다시 뜬다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 9000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    var calls = 0;
+    final api = CounselApi(
+        baseUrl: 'https://t.example',
+        client: MockClient((_) async {
+          calls++;
+          final answer = _answer()
+            ..['stage_label'] = '위치 $calls'
+            ..['todo'] = ['할 일 $calls'];
+          return http.Response.bytes(utf8.encode(jsonEncode(answer)), 200,
+              headers: {'content-type': 'application/json'});
+        }));
+
+    Future<void> ask(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.text('말하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('맞아요, 확인 맡기기'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    await tester.tap(find.text('방금 피해를 알았어요'));
+    await tester.pump();
+    await ask('첫 번째 말 (가상)');
+    expect(find.text('눌러서 이 말의 답변 다시 보기'), findsNothing); // 카드가 보이는 답은 제외
+
+    // 입력칸을 눌러 카드가 사라지면 방금 답도 다시 볼 수 있다
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 할 일 1'), findsNothing);
+    await tester.tap(find.text('첫 번째 말 (가상)'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 할 일 1'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await ask('두 번째 말 (가상)');
+    await tester.tap(find.text('첫 번째 말 (가상)'));
+    await tester.pumpAndSettle();
+    expect(find.text('이전 답변'), findsOneWidget);
+    expect(find.text('위치 1'), findsOneWidget);
+    expect(find.text('1. 할 일 1'), findsOneWidget);
+
+    // 창 안의 펼치기도 바로 반영된다
+    final sheet = find.byType(BottomSheet);
+    Finder inSheet(String s) => find.descendant(of: sheet, matching: find.textContaining(s));
+    await tester.ensureVisible(inSheet('이 답은 어떻게 나왔나요? ▼'));
+    await tester.tap(inSheet('이 답은 어떻게 나왔나요? ▼'));
+    await tester.pumpAndSettle();
+    expect(inSheet('이 답은 어떻게 나왔나요? ▲'), findsOneWidget);
+  });
+
+  testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    const button = '내 사건 조회로 지금 상황 가져오기';
+    final cases = {null: false, '경찰 수사 중': false, '검찰 처분': false, '재판 중': true, '판결 이후': true};
+
+    for (final entry in cases.entries) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_app(const CounselScreen()));
+      if (entry.key == null) {
+        await tester.tap(find.text('방금 피해를 알았어요')); // 고소 전
+      } else {
+        await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(entry.key!));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text(button), entry.value ? findsOneWidget : findsNothing,
+          reason: entry.key ?? '고소 전');
+    }
+  });
+
   testWidgets('서버가 바쁘면 안내를 보여주고 다시 맡길 수 있다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -144,18 +362,68 @@ void main() {
     expect(find.text('쓰던 글'), findsOneWidget);
   });
 
-  testWidgets('애니메이션을 켠 채로도 상담실이 그려지고 처음부터 누르면 시작으로', (tester) async {
+  testWidgets('애니메이션을 켠 채로도 상담실이 그려지고 홈을 누르면 첫 화면으로', (tester) async {
+    final screen = CounselScreen(
+        api: CounselApi(
+            client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'));
     await tester.pumpWidget(MaterialApp(
-        home: CounselScreen(
-            api: CounselApi(
-                client: MockClient((_) async => http.Response('', 500)), baseUrl: 'https://t'))));
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen)),
+                child: const Text('첫 화면')))));
+    await tester.tap(find.text('첫 화면'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 2)); // 숨쉬기·김·구름이 돌아도 오류 없음
     expect(find.bySemanticsLabel('책상 너머에서 이야기를 듣는 상담사'), findsOneWidget);
+    expect(find.text('◀ 뒤로'), findsOneWidget);
+    expect(find.text('글로만 보기'), findsOneWidget);
+    expect(find.text('처음부터'), findsNothing);
     await tester.tap(find.text('방금 피해를 알았어요'));
     await tester.pump(const Duration(milliseconds: 400)); // 끄덕이는 중
-    await tester.tap(find.text('처음부터'));
+    await tester.tap(find.text('홈'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(find.text('첫 화면'), findsOneWidget);
+    expect(find.byType(CounselScreen), findsNothing);
+  });
+
+  testWidgets('폰 뒤로가기는 한 단계씩 뒤로, 맨 처음 화면에서만 나간다', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => CounselScreen(
+                        startTextOnly: true,
+                        api: CounselApi(
+                            client: MockClient((_) async => http.Response('', 500)),
+                            baseUrl: 'https://t')))),
+                child: const Text('첫 화면')))));
+    await tester.tap(find.text('첫 화면'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('이미 신고·재판이 진행 중이에요'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('재판 중'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '쓰던 글 (가상)');
+    await tester.tap(find.text('말하기'));
+    await tester.pumpAndSettle();
+
+    // 확인 화면 → 이야기 화면 (적은 글은 입력칸에 다시)
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('말하기'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '쓰던 글 (가상)');
+
+    // 이야기 화면 → 처음 화면
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(find.text('이미 신고·재판이 진행 중이에요'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox()); // 화면을 치워서 반복 애니메이션 정리
+
+    // 처음 화면 → 상담에서 나감
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('첫 화면'), findsOneWidget);
+    expect(find.byType(CounselScreen), findsNothing);
   });
 }

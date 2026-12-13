@@ -62,6 +62,18 @@ def test_passed_when_no_issues():
     assert any("이의신청" in s for s in sentences)
 
 
+CLAIMS = GOOD.model_copy(update={"todo": [
+    "이의신청은 통지를 받은 날부터 10일 이내에 할 수 있어요.", "신청서는 경찰서에 낼 수 있어요.", "결과는 보장되지 않아요.", "넷째 할 일"]})
+
+
+def test_non_claim_sentences_are_not_reviewed():
+    rv = FakeReviewer()
+    client(rv).post("/counsel", json=REQ)
+    seen = rv.seen[0][1]
+    assert not any(x.endswith("확인하기") or x.endswith("정리하기") for x in seen)  # 할 일 한 줄은 뺀다
+    assert not any("받으셨군요" in x for x in seen)  # 공감 문장도 뺀다
+
+
 def test_flagged_and_server_rechecks_article_ids():
     rv = FakeReviewer(issues=[
         _Issue(n=2, error_type="missing_condition", article_id=A1.id, fix="통지를 받은 날부터 10일 이내에 신청해야 해요."),
@@ -69,7 +81,7 @@ def test_flagged_and_server_rechecks_article_ids():
         _Issue(n=99, error_type="other", article_id="", fix="없는 문장"),
         _Issue(n=3, error_type="overclaim", article_id="", fix="결과는 단정할 수 없어요."),
     ])
-    body = client(rv).post("/counsel", json=REQ).json()
+    body = client(rv, llm=FakeLLM(CLAIMS)).post("/counsel", json=REQ).json()
     r = body["review"]
     assert r["status"] == "flagged"
     notes = {n["error_type"]: n for n in r["notes"]}
