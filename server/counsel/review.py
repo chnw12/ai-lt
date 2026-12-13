@@ -49,8 +49,8 @@ _NO_ARTICLE_OK = {"overclaim", "no_basis", "other"}
 
 # Groq 무료는 분당 8천 토큰(보낸 글 + 답 최대 길이를 합쳐 셈). 한 번에 3천 안쪽으로 작게 보내야 분당 두세 번은 돈다.
 # (12/3 폰 재테스트: 5조문·12문장·1500토큰으로 보내 연달아 누르면 매번 "사용량이 꽉 참")
-MAX_ARTICLES = 4
-ARTICLE_CHARS = 320
+MAX_ARTICLES = 3
+ARTICLE_CHARS = 600
 MAX_SENTENCES = 8
 MAX_OUT_TOKENS = 700
 REVIEW_BUDGET_SEC = 12.0  # 교차검토는 이 시간 안에 못 끝내면 건너뛴다 (답이 늦어지지 않게)
@@ -92,6 +92,7 @@ class _CheckOut(BaseModel):
 REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변을 깐깐하게 보는 교차검토자다. 번호 붙은 답변 문장을 '조문' 원문과 대조한다.
 checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마다:
 - basis: 그 문장을 직접 뒷받침하는 조문의 [id=...] 값(예: A1). 없으면 "".
+- 조문은 긴 글에서 관련 부분만 뽑은 것이다(…로 잘림). 문장이 조문 어느 항(항·호)에서든 뒷받침되면 ok 다. 조문에 적힌 예외·방법(예: 증인으로 나온 피해자가 말로 신청)도 뒷받침으로 본다.
 - verdict: 아래에 하나라도 해당하면 "issue", 아니면 "ok"(error_type="none", fix="").
   no_basis: 기간·숫자·기관·권리·절차를 말하는데 basis 조문에서 확인 안 됨
   wrong_article: 조문은 있으나 대상·절차·주체가 달라 결론을 뒷받침 못 함
@@ -99,7 +100,7 @@ checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마�
   outdated: 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름)
   overclaim: 처벌·피해금 회수 같은 결과를 단정·과장
   other: 그 밖에 사실과 다름
-  확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
+  조문 글에서 직접 찾을 수 없고 반대되는 내용이 있을 때만 issue 로 한다(확신이 없다고 모두 issue 로 하지 않는다). 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
 - fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
 
 
@@ -317,6 +318,21 @@ def split_sentences(reply: str, todo: list[str] | None = None) -> list[str]:
     return out[:MAX_SENTENCES]
 
 
+def _excerpt(text: str, sentences: list[str], limit: int) -> str:
+    """조문이 길면 앞부분만 자르지 않고, 답변 문장과 겹치는 낱말이 가장 많은 구간을 보낸다.
+    (12/13: 소촉법 제26조의 '말로 신청' 부분이 잘려 검토 AI 가 '근거 없음'으로 표시함)"""
+    t = " ".join(text.split())
+    if len(t) <= limit:
+        return t
+    words = {w for s in sentences for w in re.findall(r"[가-힣]{2,}", s)}
+    best, best_i = -1, 0
+    for i in range(0, len(t) - limit + 1, 40):
+        score = sum(1 for w in words if w in t[i:i + limit])
+        if score > best:
+            best, best_i = score, i
+    return ("…" if best_i else "") + t[best_i:best_i + limit] + ("…" if best_i + limit < len(t) else "")
+
+
 def pick_articles(auths: list[Authority], cited_ids: list[str]) -> list[Authority]:
     """인용된 조문 먼저, 나머지는 남는 자리만큼"""
     by = {a.id: a for a in auths}
@@ -331,7 +347,7 @@ def _alias(auths: list[Authority]) -> dict[str, str]:
 
 
 def _review_input(question: str, sentences: list[str], auths: list[Authority]) -> str:
-    arts = "\n".join(f"[id=A{i}] {a.title}: {' '.join(a.text.split())[:ARTICLE_CHARS]}"
+    arts = "\n".join(f"[id=A{i}] {a.title}: {_excerpt(a.text, sentences, ARTICLE_CHARS)}"
                      for i, a in enumerate(auths, 1)) or "(조문 없음)"
     lines = "\n".join(f"{i}. {redact(s)[0][:220]}" for i, s in enumerate(sentences, 1))
     return f"사용자 질문: {redact(question)[0][:200]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"

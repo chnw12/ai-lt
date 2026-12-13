@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import citation_check, review
-from .law_source import TELECOM_LAW, Authority, LawSource
+from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
 from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block
 from .redact import redact
@@ -105,7 +105,8 @@ ANSWER_SYSTEM = """너는 사기 피해자용 앱의 '법률 절차 질문 답�
 3. 목록에 없는 조문 번호를 answer 에 쓰지 마라. 기한 숫자는 조회된 조문에 있을 때만 쓴다.
 4. suggestions 는 이어서 물어볼 만한 짧은 질문 2~3개.
 5. '사용자 사건 단계'가 있으면 그 단계 이후에 할 수 있는 절차 위주로 답한다. 이미 지난 단계 절차는 길게 설명하지 않는다.
-6. "변호사와 상담하세요"로 넘기지 말고, 조회된 조문 안에서 절차를 직접 단계별로 안내한다."""
+6. "변호사와 상담하세요"로 넘기지 말고, 조회된 조문 안에서 절차를 직접 단계별로 안내한다.
+7. 배상명령을 안내할 때는 '배상명령 신청서를 써서 내는 방법'을 추천 방법으로 먼저 설명하고, 앱의 '서류 작성'에서 신청서 초안을 만들 수 있다고 알려 준다. 말로 신청하는 방법은 조회된 조문에 있을 때만 부가 설명으로 한 문장만 쓴다."""
 
 OFF_TOPIC = "저는 사기 피해 절차만 안내할 수 있어요. 고소, 수사, 재판, 피해금 돌려받기에 대해 물어봐 주세요."
 MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상담 시작하기'로 이야기해 주세요."
@@ -129,7 +130,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         if query not in queries:
             queries.append(query)
     for query in queries[:7]:
-        query = RENAMED.get(redact(query)[0].strip(), query)
+        query = normalize_query(RENAMED.get(redact(query)[0].strip(), query))
         if not query or "■" in query:
             continue
         try:

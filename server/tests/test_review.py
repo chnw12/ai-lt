@@ -286,3 +286,17 @@ def test_daily_limit_message(monkeypatch):
     rv = OpenAICompatReviewer("groq", "k", "m", "https://x.test/v1")
     with pytest.raises(ReviewUnavailable, match="하루"):
         asyncio.run(rv.review("q", ["s"], [A1]))
+
+
+def test_long_article_excerpt_keeps_relevant_part():
+    from counsel.review import _excerpt
+    text = "가나다 " * 300 + "증인으로 출석한 피해자는 말로 배상을 신청할 수 있다." + " 라마바" * 50
+    out = _excerpt(text, ["증인으로 출석하면 말로 배상 신청 가능해요."], 300)
+    assert "말로 배상을 신청" in out
+
+
+def test_normalize_query_alias():
+    from counsel.law_source import TELECOM_LAW, normalize_query
+    old = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조"
+    assert normalize_query(old) == f"{TELECOM_LAW} 제3조"
+    assert normalize_query("소촉법 제26조") == "소송촉진 등에 관한 특례법 제26조"
