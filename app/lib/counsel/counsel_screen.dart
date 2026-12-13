@@ -325,7 +325,8 @@ class _CounselScreenState extends State<CounselScreen> {
 
   // ───────── 화면 (V2 리디자인) ─────────
 
-  static const _example = '중고거래로 35만원 보냈는데 연락이 끊겼어요';
+  /// 유형을 안 골랐거나 상담사에게 맡기면 중고거래 예시
+  String get _example => fraudExamples[_fraudType] ?? fraudExamples['secondhand']!;
 
   bool get _dot => !_textOnly;
 
