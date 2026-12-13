@@ -148,7 +148,7 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
                 const SizedBox(height: 20),
                 EmergencyButton(
                   label: '긴급 대응',
-                  subtitle: '방금 속았다면 먼저 · 112 · 지급정지',
+                  subtitle: '방금 속았다면 먼저 · 112 · 은행 연락',
                   onPressed: () => pxPush(context, (_) => const EmergencyScreen()),
                 ),
                 const SizedBox(height: 12),

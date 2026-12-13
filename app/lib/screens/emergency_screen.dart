@@ -34,7 +34,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
             const InformationCard(
               color: AppColors.primarySoft,
               child: Text(
-                '송금한 은행(앱·카드 뒷면의 고객센터)에 전화해 "사기 피해로 지급정지를 요청한다"고 말하세요. 빠를수록 좋아요.',
+                '전화·문자·메신저로 속아 보냈다면(보이스피싱·사칭) 송금한 은행에 바로 "지급정지"를 요청하세요. '
+                '중고거래처럼 물건을 사려다 속은 경우는 대상이 아닐 수 있어요. 먼저 112에 신고하고 은행에 물어보세요.',
                 style: TextStyle(fontSize: 16, height: 1.6),
               ),
             ),

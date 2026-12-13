@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check, korean, review, verify
+from . import citation_check, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
@@ -154,7 +154,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     auth_list = list(auths.values())[:6]
 
     out = await llm.ask(
-        ANSWER_SYSTEM,
+        ANSWER_SYSTEM + rules.PROMPT,
         f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[req.stage] if req.stage else '모름(일반 설명)'}\n앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
         AnswerOut,
         max_tokens=2000,
@@ -164,13 +164,29 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     out.answer = korean.drop_mixed_sentences(out.answer, allowed) or \
         "답변 글을 제대로 만들지 못했어요. 같은 질문을 한 번 더 해 주세요."
     out.suggestions = korean.keep_clean(out.suggestions, allowed)
+    ruled: list[str] = []
+    said = " ".join([q, *hist])
+    if rules.is_trade_text(said):
+        out.answer, _, removed_stop = rules.strip_stop_payment(out.answer, [])
+        if removed_stop:
+            ruled.append(rules.TRADE_STOP_NOTE)
+    obj_lines, _, obj_art = rules.objection_facts(auth_list) if rules.is_objection_case("", "", q) else ([], None, None)
+    if obj_art is not None:
+        out.answer, _ = rules.strip_objection_claims(out.answer, [])
+        ruled += obj_lines
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
+    if obj_art is not None and not any(c.id == obj_art.id for c in checked.citations):
+        checked.citations += citation_check.match_from_source(" ".join(obj_lines), [obj_art], 1)
+    if not checked.citations:
+        checked.citations = citation_check.match_from_source(checked.reply, auth_list)
     rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
                                  review.pick_articles(auth_list, [c.id for c in checked.citations]))
     needs_law = bool(asked) or bool(topic_searches(q))
     v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
                       len(checked.citations), checked.removed, rv)
     v.failed_queries = failed
+    checked.reply = rules.mark_unconfirmed(checked.reply, [n.sentence for n in rv.notes])
+    checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or checked.reply
     if needs_law and v.law != "done":
         checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
     if not needs_law and not auth_list:  # 대조할 것이 없는 일반 안내는 '해당 없음'
@@ -180,6 +196,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         v.review, v.overall = "held", "held"
         checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
         rv = review.mark_incomplete(rv)
+    checked.reply = " ".join(x for x in [checked.reply, *ruled] if x)
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,

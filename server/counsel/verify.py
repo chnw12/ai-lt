@@ -32,7 +32,7 @@ def verify(asked: int, found: int, missing: int, citations: int, removed: int, r
     return Verification(law=law, law_count=found, citation=citation, review=review, overall=overall)
 
 
-_DEADLINE = re.compile(r"\d+\s*(?:일|주|개월|년)\s*(?:이내|안에|내에|까지)")
+_DEADLINE = re.compile(r"(?<![\d월])(?<!월 )\d+\s*(?:일|주|개월|년)\s*(?:이내|안에|내에|까지)")
 _SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 

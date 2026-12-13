@@ -229,10 +229,10 @@ class OpenAICompatReviewer:
         ladder: list[tuple[str, dict]] = [
             ("strict+옵션", {**base, "temperature": 0, "response_format": strict, **self._extra}),
             ("strict", {**base, "temperature": 0, "response_format": strict}),
-            ("느슨한 스키마", {**base, "response_format": loose}),
+            ("느슨한 스키마", {**base, "temperature": 0, "response_format": loose}),
             ("JSON 모드", {**base, "messages": [
                 {"role": "system", "content": REVIEW_SYSTEM + "\n\n" + _JSON_SHAPE}, base["messages"][1]],
-                "response_format": {"type": "json_object"}}),
+                "temperature": 0, "response_format": {"type": "json_object"}}),
         ]
         start = self._works_from if self._works_from is not None else 0
         headers = {"Authorization": f"Bearer {self._key}"}
@@ -400,9 +400,11 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
     try:
         out = await asyncio.wait_for(reviewer.review(question, sentences, auths), REVIEW_BUDGET_SEC)
     except asyncio.TimeoutError:
+        log.warning("교차검토 보류: 시간 초과")
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="검토가 오래 걸려 이번에는 건너뛰었어요. 답은 그대로 쓸 수 있어요")
     except ReviewUnavailable as e:
+        log.warning("교차검토 보류: %s", e)
         return ReviewResult(status="pending", reviewer=reviewer.name, reason=str(e))
     except Exception as e:  # 어떤 오류든 답을 막지 않는다
         return ReviewResult(status="pending", reviewer=reviewer.name, reason=f"검토 중 문제가 생겼어요 ({type(e).__name__})")

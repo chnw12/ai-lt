@@ -12,12 +12,12 @@ import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types, korean, review, verify
+from . import citation_check, fraud_types, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource, normalize_query
 from .llm import StructuredLLM
 from .redact import redact
-from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse
+from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse, Deadline
 
 log = logging.getLogger("counsel.pipeline")
 
@@ -45,7 +45,7 @@ NOTICE_QUERIES = ["형사소송법 제245조의7"]
 
 # 진행 단계별로 답의 초점을 다르게 한다 (12/11). 사실이 아니라 '무엇을 먼저 안내할지'만 정한다.
 STAGE_GUIDE = {
-    "beforeReport": "아직 신고·고소 전이다. 피해금이 계좌에 있을 때 급한 것(지급정지 신고, 증거 보존)을 먼저, 그다음 고소장·신고 방법을 안내한다.",
+    "beforeReport": "아직 신고·고소 전이다. 급한 것(증거 보존, 신고. 전화·사칭 사기라면 지급정지)을 먼저, 그다음 고소장·신고 방법을 안내한다.",
     "police": "경찰 수사 중이다. 수사에 협조하는 방법(추가 증거 내기, 진행 확인)과 결정이 나왔을 때 다음 선택(이의신청 등)을 안내한다. 이미 한 신고는 다시 하라고 하지 않는다.",
     "prosecution": "검찰 단계다. 검사의 처분(기소·불기소)에 따라 갈리는 다음 절차(항고, 재정신청, 재판 준비)를 안내하고, 기한이 짧은 것을 먼저 말한다.",
     "trial": "재판 중이다. 피해자가 재판에서 할 수 있는 일(배상명령 신청, 피해자 진술, 탄원서)을 먼저 안내한다. 배상명령은 '배상명령 신청서를 써서 내는 것'을 추천 방법으로 먼저 설명하고(앱의 서류 작성에서 신청서 초안을 만들 수 있다고 알려 준다), 증인 등으로 법정에 나갔을 때 말로 신청하는 방법은 조문에 있을 때만 부가 설명으로 한 문장 덧붙인다. 이미 끝난 수사 절차는 되풀이하지 않는다.",
@@ -242,7 +242,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         f"아직 모르는 것: {json.dumps(intake.missing_info, ensure_ascii=False)}\n\n"
         f"조회된 조문:\n{_authorities_block(auth_list)}"
     )
-    draft = await llm.ask(DRAFT_SYSTEM, draft_input, DraftOut, max_tokens=4000)
+    draft = await llm.ask(DRAFT_SYSTEM + rules.PROMPT, draft_input, DraftOut, max_tokens=4000)
     steps.append(AgentStep(name="대응안 작성", did="지금 할 일과 기한 후보 작성"))
 
     # 외국어가 섞인 문장은 뺀다 (다시 부르지 않는다). 조문 원문 인용은 건드리지 않는다.
@@ -256,6 +256,22 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         if korean.is_mixed(d.name, allowed):
             d.name = "기한"
 
+    # 틀리면 안 되는 안내는 규칙으로 (AI 문장은 빼고 뒤에서 규칙 문장을 붙인다)
+    telecom_said = rules.is_trade_text(said) is False and ftype in rules.TELECOM_TYPES
+    ruled: list[str] = []
+    if ftype in rules.TRADE_TYPES and not telecom_said:
+        draft.reply, draft.todo, removed_stop = rules.strip_stop_payment(draft.reply, draft.todo)
+        if removed_stop:
+            ruled.append(rules.TRADE_STOP_NOTE)
+    elif ftype == "other" and early and "지급정지" in draft.reply + " ".join(draft.todo):
+        draft.reply, draft.todo, _ = rules.strip_stop_payment(draft.reply, draft.todo)
+        draft.questions = [rules.TYPE_QUESTION, *draft.questions]
+    objection = rules.is_objection_case(req.event or "", stage, f"{message} {summary_in}")
+    obj_lines, obj_value, obj_art = rules.objection_facts(auth_list) if objection else ([], None, None)
+    if objection:
+        draft.reply, draft.todo = rules.strip_objection_claims(draft.reply, draft.todo)
+        ruled += obj_lines or ["이의신청의 제출처와 기간은 조문을 확인하지 못해 안내하지 않아요. 통지서를 보고 확인하세요."]
+
     # 5) 인용 확인 (규칙)
     checked = citation_check.check(
         auth_list,
@@ -264,6 +280,14 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         draft.reply,
         draft.todo,
     )
+    if obj_art is not None:
+        if not any(c.id == obj_art.id for c in checked.citations):
+            checked.citations += citation_check.match_from_source(" ".join(obj_lines), [obj_art], 1)
+        if obj_value:
+            checked.deadlines = [d for d in checked.deadlines if d.source_id != obj_art.id]
+            checked.deadlines.insert(0, Deadline(name="이의신청", value=obj_value, source_id=obj_art.id))
+    if not checked.citations:
+        checked.citations = citation_check.match_from_source(checked.reply, auth_list)
     steps.append(
         AgentStep(
             name="인용 확인",
@@ -291,9 +315,15 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     v = verify.verify(len(queries), len(auth_list), len(failed) + len(not_found),
                       len(checked.citations), checked.removed, rv)
     v.failed_queries = failed
+    # 교차검토가 지적한 문장은 표시를 남긴다. 규칙 문장은 그 뒤에 붙인다
+    flagged = [n.sentence for n in rv.notes]
+    checked.reply = rules.mark_unconfirmed(checked.reply, flagged)
+    checked.todo = [rules.mark_unconfirmed(t, flagged) for t in checked.todo]
+    checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or checked.reply
     if v.law != "done":  # 원문을 다 못 받았으면 확인 안 된 기한을 말하지 않는다
         checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
         checked.todo = [t for t in checked.todo if verify.drop_unbacked_deadlines(t, auth_list)]
+    checked.reply = " ".join(x for x in [checked.reply, *ruled] if x)
     if cut:
         checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
         rv = review.mark_incomplete(rv)
