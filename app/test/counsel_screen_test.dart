@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:ai_lt/counsel/counsel_api.dart';
 import 'package:ai_lt/counsel/counsel_screen.dart';
+import 'package:ai_lt/data/models.dart';
+import 'package:ai_lt/guide/guide_api.dart';
+import 'package:ai_lt/qa/qa_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -89,13 +92,21 @@ void main() {
     expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);
     expect(find.text('이의신청 기간'), findsOneWidget);
     expect(find.text('3개월 이내'), findsOneWidget);
-    expect(find.textContaining('형사소송법 제245조의7'), findsOneWidget);
     expect(find.text('서류 초안 만들기 ›'), findsOneWidget);
+    // 법률 근거는 접혀 있다가 눌러야 펼쳐진다
+    expect(find.textContaining('형사소송법 제245조의7'), findsNothing);
+    await tester.scrollUntilVisible(find.text('법률 근거 (법제처에서 조회한 조문)'), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('법률 근거 (법제처에서 조회한 조문)'));
+    await tester.pump();
+    expect(find.textContaining('형사소송법 제245조의7'), findsOneWidget);
     expect(find.text('상담 내용으로 이의신청서 초안을 써 드려요'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('절차 정보 안내예요.'), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('절차 정보 안내예요.'), findsOneWidget);
   });
 
-  testWidgets('답변 뒤에는 아래 입력 영역을 누르거나 끌어서 접고 펼 수 있다', (tester) async {
+  testWidgets('답변 뒤 아래 입력창은 "이 답에 대해 더 물어보기" 하나로, 보내면 질문 채팅으로 이어진다', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -104,29 +115,42 @@ void main() {
         client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(_answer())), 200,
             headers: {'content-type': 'application/json'})));
 
-    await tester.pumpWidget(_app(CounselScreen(api: api)));
+    final asked = <String>[];
+    final guide = GuideApi(
+        baseUrl: 'https://g.example',
+        client: MockClient((req) async {
+          asked.add((jsonDecode(utf8.decode(req.bodyBytes)) as Map)['question'] as String);
+          return http.Response.bytes(
+              utf8.encode(jsonEncode({
+                'answer': '답이에요',
+                'citations': [],
+                'suggestions': [],
+                'scope': 'general',
+                'removed_claims': 0,
+                'disclaimer': 'd'
+              })),
+              200,
+              headers: {'content-type': 'application/json'});
+        }));
+    await tester.pumpWidget(_app(CounselScreen(api: api, guideApi: guide)));
     await tester.tap(find.text('방금 피해를 알았어요'));
     await tester.pump();
-    expect(find.text('▼ 아래로 접기'), findsNothing); // 답변 전에는 손잡이 없음
     await tester.enterText(find.byType(TextField), '35만원 보냈어요 (가상)');
     await tester.tap(find.text('말하기'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('맞아요, 확인 맡기기'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('▼ 아래로 접기'));
-    await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
-    await tester.tap(find.text('▲ 입력 펼치기'));
-    await tester.pumpAndSettle();
+    // 입력창은 항상 아래에 하나, "이어서 물어보기" 버튼은 따로 없다
     expect(find.byType(TextField), findsOneWidget);
-
-    await tester.fling(find.text('▼ 아래로 접기'), const Offset(0, 80), 800);
+    expect(find.text('이어서 물어보기 (채팅)'), findsNothing);
+    await tester.enterText(find.byType(TextField), '항고는 어디에 내요?');
+    await tester.tap(find.byKey(const Key('ask-more')));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
-    await tester.fling(find.text('▲ 입력 펼치기'), const Offset(0, -80), 800);
-    await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsOneWidget);
+    final qa = tester.widget<QaScreen>(find.byType(QaScreen));
+    expect(qa.initialQuestion, '항고는 어디에 내요?');
+    expect(qa.stage, CaseStage.beforeReport);
+    expect(asked, ['항고는 어디에 내요?']); // 질문 채팅이 앞 답변을 이어 받아 바로 보냄
   });
 
   testWidgets('내 사건 조회 버튼은 재판 중·판결 이후에만 보인다', (tester) async {
@@ -178,7 +202,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('AI 사용량이 잠시 꽉 찼어요'), findsOneWidget);
-    await tester.tap(find.text('다시 맡기기'));
+    expect(find.text('적은 내용은 그대로 남아 있어요.'), findsOneWidget);
+    await tester.tap(find.text('다시 시도'));
     await tester.pumpAndSettle();
     expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);
     expect(calls, 2);
@@ -215,7 +240,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2)); // 숨쉬기·김·구름이 돌아도 오류 없음
     expect(find.bySemanticsLabel('책상 너머에서 이야기를 듣는 상담사'), findsOneWidget);
-    expect(find.text('◀ 뒤로'), findsOneWidget);
+    expect(find.byTooltip('뒤로'), findsOneWidget);
     expect(find.text('글로만 보기'), findsOneWidget);
     expect(find.text('처음부터'), findsNothing);
     await tester.tap(find.text('방금 피해를 알았어요'));

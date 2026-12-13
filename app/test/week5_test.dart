@@ -134,6 +134,8 @@ void main() {
     expect(find.text('30일 이내'), findsOneWidget);
     expect(find.textContaining('진술서'), findsWidgets);
     await t.scrollUntilVisible(find.text('상담으로 돌아가기'), 200);
+    await t.ensureVisible(find.text('상담으로 돌아가기'));
+    await t.pump();
     await t.tap(find.text('상담으로 돌아가기'));
     await t.pumpAndSettle();
     expect(result?.outcome, Outcome.prosecutionNoIndict);
@@ -298,6 +300,8 @@ void main() {
     expect(sent!['fraud_type'], 'jeonse');
     expect(find.text('사기 유형: 명의도용 대출'), findsOneWidget);
     expect(find.textContaining('AI가 정리한 안내'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('이 유형에서 도움받을 곳'), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('이 유형에서 도움받을 곳'), findsOneWidget);
   });
 }

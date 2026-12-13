@@ -7,9 +7,10 @@ import '../ui/dot_scenes.dart';
 /// 작은 가로형 도트 상담실 배너 (높이 70~110dp, 보통 90).
 /// 기존 [CounselRoom] 도트 장면을 가로로 잘라 보여준다. 캐릭터는 배너 안에서만 나온다.
 class PixelOfficeBanner extends StatelessWidget {
-  const PixelOfficeBanner({super.key, this.height = 90, this.mood = CounselorMood.idle});
+  const PixelOfficeBanner({super.key, this.height = 90, this.mood = CounselorMood.idle, this.nodKey = 0});
   final double height;
   final CounselorMood mood;
+  final int nodKey; // 바뀔 때마다 상담사가 끄덕임
 
   @override
   Widget build(BuildContext context) {
@@ -26,12 +27,12 @@ class PixelOfficeBanner extends StatelessWidget {
         // 390x392 도트 장면을 가로폭에 맞추고 책상 높이 근처만 보이게 자른다
         child: FittedBox(
           fit: BoxFit.cover,
-          alignment: const Alignment(0, 0.25),
+          alignment: const Alignment(0, 0.02), // 상담사 얼굴과 책상이 같이 보이게
           clipBehavior: Clip.hardEdge,
           child: SizedBox(
             width: CounselRoom.designW,
             height: CounselRoom.designH,
-            child: CounselRoom(mood: mood, nodKey: 0),
+            child: CounselRoom(mood: mood, nodKey: nodKey),
           ),
         ),
       ),

@@ -47,12 +47,14 @@ class HomeScreen extends StatelessWidget {
                 const Row(children: [
                   Icon(Icons.balance_rounded, size: 30, color: AppColors.textPrimary),
                   SizedBox(width: 8),
-                  Text('AI 변호인단',
-                      style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                          letterSpacing: -0.3)),
+                  Flexible(
+                    child: Text('AI 변호인단',
+                        style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                            letterSpacing: -0.3)),
+                  ),
                 ]),
                 const SizedBox(height: 6),
                 const Text('사기 피해 절차 안내 · 법률 자문이 아니에요',

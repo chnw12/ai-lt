@@ -7,7 +7,12 @@ import '../counsel/counsel_api.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../screens/doc_draft_screen.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/fold_card.dart';
+import '../widgets/info_widgets.dart';
+import '../widgets/pixel_office_banner.dart';
 import 'case_progress.dart';
 import 'guide_api.dart';
 import 'help_agencies.dart';
@@ -15,7 +20,14 @@ import 'status_read_screen.dart';
 
 /// 상담 화면으로 돌려주는 값: 다음 단계로 이어서 상담할지
 class FollowupResult {
-  FollowupResult(this.outcome, this.nextStage, {this.progress});
+  FollowupResult(this.outcome, this.nextStage, {this.progress}) : describe = false;
+  /// "잘 모르겠어요 → 상황을 직접 설명하기": 상담의 이야기 적기로 돌아간다
+  FollowupResult.describe()
+      : outcome = Outcome.values.first,
+        nextStage = null,
+        progress = null,
+        describe = true;
+  final bool describe;
   final Outcome outcome;
   final CaseStage? nextStage;
   final CaseProgress? progress; // 내 사건 조회에서 읽은 재판 진행 상황 (있으면 상담에 이어 저장)
@@ -36,7 +48,9 @@ List<Outcome> outcomesFor(CaseStage stage) {
 }
 
 class FollowupScreen extends StatefulWidget {
-  const FollowupScreen({super.key, required this.stage, this.api, this.facts, this.initial});
+  const FollowupScreen(
+      {super.key, required this.stage, this.api, this.facts, this.initial, this.showBanner = true});
+  final bool showBanner; // 글로만 보기에서는 배너를 숨긴다
   final CaseStage stage;
   final GuideApi? api;
   final DocFacts? facts; // 서류 초안으로 넘길 재료
@@ -78,12 +92,11 @@ class _FollowupScreenState extends State<FollowupScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Px.paper,
         appBar: AppBar(title: Text(_picked == null ? '받은 결과 고르기' : _picked!.label)),
         // 아래 버튼이 폰 내비게이션 바에 가리지 않게 (12/3 폰 테스트)
         body: SafeArea(
           top: false,
-          child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+          child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
             if (_picked == null) ..._pick() else ..._result(),
           ]),
         ),
@@ -96,157 +109,186 @@ class _FollowupScreenState extends State<FollowupScreen> {
     if (r != null && mounted) Navigator.of(context).pop(r);
   }
 
-  List<Widget> _pick() => [
-        const Text('통지서나 판결에서 받은 결과를 골라 주세요.\n이름을 몰라도 아래 설명이 맞는 것을 고르면 돼요.',
-            style: TextStyle(fontSize: 15, height: 1.6)),
-        const SizedBox(height: 12),
-        for (final o in outcomesFor(widget.stage))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: PixelButton(
-              onTap: () => _load(o),
-              minHeight: 56,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(o.label, style: const TextStyle(fontFamily: Px.title, fontSize: 19)),
-                Text(o.plain, style: const TextStyle(fontSize: 12, color: Px.sub)),
-              ]),
-            ),
+  Future<void> _whereToLook() => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: AppColors.surface,
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SectionTitle('통지서에서 볼 곳'),
+              const Text(
+                '통지서 맨 위의 제목이나 "결정" · "처분 결과" 칸을 보세요. '
+                '"불송치", "송치", "불기소", "기소", "판결" 같은 말이 적혀 있으면 위 목록에서 같은 이름을 고르면 돼요. '
+                '보낸 기관(경찰서·검찰청·법원)과 받은 날짜도 같이 적어 두세요.',
+                style: TextStyle(fontSize: 16, height: 1.6),
+              ),
+              const SizedBox(height: 16),
+              SecondaryButton(label: '닫기', onPressed: () => Navigator.pop(ctx)),
+            ]),
           ),
-        const SizedBox(height: 4),
-        PixelButton(
-          onTap: _readScreen,
-          color: Px.sand,
-          minHeight: 56,
-          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('내 사건 조회 열기', style: TextStyle(fontFamily: Px.title, fontSize: 19)),
-            Text('조회 사이트에서 사건번호로 조회하면 앱이 결과를 찾아 줘요',
-                style: TextStyle(fontSize: 12, color: Px.sub)),
-          ]),
         ),
-        const SizedBox(height: 10),
-        const Text('잘 모르겠으면 상담으로 돌아가 통지서 문구를 그대로 적어 주세요.',
-            style: TextStyle(fontSize: 12, color: Px.sub)),
+      );
+
+  Widget _gap(Widget w, [double h = 12]) => Padding(padding: EdgeInsets.only(bottom: h), child: w);
+
+  List<Widget> _pick() => [
+        if (widget.showBanner) _gap(const PixelOfficeBanner(height: 70), 16),
+        _gap(const Text('통지서나 판결에서 받은 결과를 골라 주세요.\n이름을 몰라도 아래 설명이 맞는 것을 고르면 돼요.',
+            style: TextStyle(fontSize: 16, height: 1.6))),
+        for (final o in outcomesFor(widget.stage))
+          _gap(SelectionCard(
+            icon: switch (o) {
+              Outcome.policeNoReferral || Outcome.prosecutionNoIndict => Icons.mail_outline_rounded,
+              Outcome.policeReferred || Outcome.indicted => Icons.outbox_rounded,
+              Outcome.verdict => Icons.gavel_rounded,
+              Outcome.enforcement => Icons.payments_outlined,
+              _ => Icons.description_outlined,
+            },
+            title: o.label,
+            subtitle: o.plain,
+            onTap: () => _load(o),
+          )),
+        _gap(SecondaryButton(
+            label: '내 사건 조회 열기', icon: Icons.search_rounded, onPressed: _readScreen)),
+        const SizedBox(height: 8),
+        const SectionTitle('잘 모르겠어요'),
+        _gap(SelectionCard(
+          icon: Icons.content_paste_rounded,
+          title: '통지서 내용 붙여넣기',
+          subtitle: '적힌 글을 붙이면 앱이 결과를 찾아 줘요',
+          onTap: _readScreen,
+        )),
+        _gap(SelectionCard(
+          icon: Icons.manage_search_rounded,
+          title: '통지서에서 볼 곳 알아보기',
+          subtitle: '제목·결정 칸이 어디인지 알려 드려요',
+          onTap: _whereToLook,
+        )),
+        SelectionCard(
+          icon: Icons.chat_bubble_outline_rounded,
+          title: '상황을 직접 설명하기',
+          subtitle: '상담사에게 있었던 일을 말해요',
+          onTap: () => Navigator.of(context).pop(FollowupResult.describe()),
+        ),
       ];
 
   List<Widget> _result() {
     if (_loading) {
       return const [
         SizedBox(height: 40),
-        Center(child: PixelDots(size: 22)),
-        SizedBox(height: 10),
-        Center(child: Text('법제처에서 관련 조문을 찾는 중이에요', style: TextStyle(color: Px.sub))),
+        Center(child: CircularProgressIndicator(color: AppColors.primary)),
+        SizedBox(height: 12),
+        Center(
+            child: Text('법제처에서 관련 조문을 찾는 중이에요',
+                style: TextStyle(color: AppColors.textSecondary))),
       ];
     }
     if (_error != null) {
       return [
-        Text(_error!, style: const TextStyle(color: Px.red, fontSize: 14, height: 1.5)),
-        const SizedBox(height: 12),
-        PixelButton(
-          onTap: () => _load(_picked!),
-          color: Px.blue,
-          alignment: Alignment.center,
-          child: const Text('다시 시도',
-              style: TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-        ),
-        TextButton(onPressed: () => setState(() => _picked = null), child: const Text('다른 결과 고르기')),
+        _gap(InformationCard(
+          color: AppColors.errorLight,
+          borderColor: const Color(0xFFF2B8B5),
+          child: Text(_error!,
+              style: const TextStyle(color: AppColors.error, fontSize: 15, height: 1.5)),
+        )),
+        _gap(PrimaryButton(label: '다시 시도', onPressed: () => _load(_picked!))),
+        SecondaryButton(label: '다른 결과 고르기', onPressed: () => setState(() => _picked = null)),
       ];
     }
     final a = _ans;
     if (a == null) return const [];
     final next = a.nextStage == null ? null : CaseStage.fromName(a.nextStage!);
     return [
-      Row(children: [
-        const Text('받은 결과', style: TextStyle(fontSize: 12, color: Px.sub)),
+      if (widget.showBanner) _gap(const PixelOfficeBanner(height: 80), 16),
+      _gap(Row(children: [
+        const Text('받은 결과', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
         const SizedBox(width: 8),
-        Flexible(child: PixelTag(a.label, size: 18)),
-      ]),
-      const SizedBox(height: 10),
-      _box('무슨 뜻인가요?', [Text(a.means, style: const TextStyle(fontSize: 15, height: 1.6))]),
-      const SizedBox(height: 10),
-      _box('지금 할 일', [
+        Flexible(child: StatusBadge.draft(a.label)),
+      ])),
+      _gap(_box('무슨 뜻인가요?', [Text(a.means, style: const TextStyle(fontSize: 16, height: 1.6))],
+          color: AppColors.primarySoft)),
+      _gap(_box('지금 할 일', [
         for (var i = 0; i < a.todo.length; i++)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child:
-                Text('${i + 1}. ${a.todo[i]}', style: const TextStyle(fontSize: 14, height: 1.5)),
+            child: Text('${i + 1}. ${a.todo[i]}', style: const TextStyle(fontSize: 16, height: 1.55)),
           ),
-      ]),
-      const SizedBox(height: 10),
+      ])),
+      // 기한은 서버가 법제처 조문에서 읽어 온 값만 보여준다 (앱에 숫자를 적어 두지 않음)
       for (final d in a.deadlines)
-        Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration:
-              BoxDecoration(color: Colors.white, border: Border.all(color: Px.red, width: 2)),
+        _gap(InformationCard(
+          color: AppColors.warning,
+          borderColor: const Color(0xFFEAD28F),
           child: Row(children: [
+            const Icon(Icons.alarm_rounded, color: AppColors.warningText),
+            const SizedBox(width: 8),
             Expanded(
                 child: Text('${d.name} 기한',
-                    style:
-                        const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Px.red))),
-            Text(d.value, style: const TextStyle(fontSize: 13, color: Px.red)),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.warningText))),
+            Flexible(
+              child: Text(d.value,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 16, color: AppColors.warningText)),
+            ),
           ]),
-        ),
+        ), 8),
       if (a.deadlines.isNotEmpty)
-        const Text('기한은 통지서를 받은 날부터 세는 경우가 많아요. 받은 날짜를 꼭 적어 두세요.',
-            style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+        _gap(const Text('기한은 통지서를 받은 날부터 세는 경우가 많아요. 받은 날짜를 꼭 적어 두세요.',
+            style: TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.5))),
       if (a.deadlines.isEmpty)
-        Text(
-            a.lookupFailed
-                ? '법령 조회에 실패해 기한을 표시하지 않았어요. 통지서에 적힌 기한을 먼저 확인해 주세요.'
-                : (a.note.isNotEmpty ? a.note : '법령에서 확인된 기한이 없어 표시하지 않아요. 통지서에 적힌 기한을 확인해 주세요.'),
-            style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
-      if (a.citations.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        const Text('근거 (법제처에서 조회한 조문)',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Px.sub)),
-        for (final c in a.citations)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text('· ${c.title}: "${c.quote}"',
-                style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
-          ),
-      ],
-      const SizedBox(height: 12),
+        _gap(InformationCard(
+          color: AppColors.warning,
+          borderColor: const Color(0xFFEAD28F),
+          child: Text(
+              a.lookupFailed
+                  ? '법령 조회에 실패해 기한을 표시하지 않았어요. 통지서에 적힌 기한을 먼저 확인해 주세요.'
+                  : (a.note.isNotEmpty ? a.note : '법령에서 확인된 기한이 없어 표시하지 않아요. 통지서에 적힌 기한을 확인해 주세요.'),
+              style: const TextStyle(fontSize: 14, color: AppColors.warningText, height: 1.5)),
+        )),
+      if (a.citations.isNotEmpty)
+        _gap(FoldCard(
+          title: '관련 법률 근거 (법제처에서 조회한 조문)',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final c in a.citations)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('· ${c.title}: "${c.quote}"',
+                    style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.5)),
+              ),
+          ]),
+        )),
       if (a.docs.isNotEmpty && widget.facts != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: PixelButton(
-            onTap: () => pxPush(
-                context,
-                (_) => DocDraftScreen(
-                    facts: widget.facts!.withStage(_picked!.stage),
-                    notice: _picked == Outcome.policeNoReferral,
-                    initial: DocKind.values.byName(a.docs.first))),
-            color: Px.blue,
-            minHeight: 52,
-            child: Text('${DocKind.values.byName(a.docs.first).label} 초안 만들기 ›',
-                style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-          ),
-        ),
-      PixelButton(
-        onTap: () => Navigator.of(context).pop(FollowupResult(_picked!, next)),
-        minHeight: 48,
-        alignment: Alignment.center,
-        child: Text(next == null ? '상담으로 돌아가기' : '"${next.label}" 단계로 상담 이어가기',
-            style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
-      ),
-      const SizedBox(height: 12),
-      HelpAgencies(stage: next ?? widget.stage),
-      const SizedBox(height: 10),
-      Container(
-        color: Px.sand,
-        padding: const EdgeInsets.all(10),
-        child: Text(a.disclaimer, style: const TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
-      ),
+        _gap(PrimaryButton(
+          label: '${DocKind.values.byName(a.docs.first).label} 초안 만들기 ›',
+          icon: Icons.edit_note_rounded,
+          onPressed: () => pxPush(
+              context,
+              (_) => DocDraftScreen(
+                  facts: widget.facts!.withStage(_picked!.stage),
+                  notice: _picked == Outcome.policeNoReferral,
+                  initial: DocKind.values.byName(a.docs.first))),
+        )),
+      _gap(SecondaryButton(
+        label: next == null ? '상담으로 돌아가기' : '"${next.label}" 단계로 상담 이어가기',
+        onPressed: () => Navigator.of(context).pop(FollowupResult(_picked!, next)),
+      )),
+      _gap(HelpAgencies(stage: next ?? widget.stage)),
+      _gap(Text(a.disclaimer,
+          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5))),
       TextButton(onPressed: () => setState(() => _picked = null), child: const Text('다른 결과 고르기')),
     ];
   }
 
-  Widget _box(String title, List<Widget> children) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+  Widget _box(String title, List<Widget> children, {Color color = AppColors.surface}) => InformationCard(
+        color: color,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(title, style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
           const SizedBox(height: 4),
           ...children,
         ]),

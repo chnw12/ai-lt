@@ -8,7 +8,10 @@ import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/info_widgets.dart';
 import 'case_progress.dart';
 import 'followup_screen.dart';
 import 'guide_api.dart';
@@ -140,24 +143,21 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Px.paper,
         appBar: AppBar(title: const Text('내 사건 조회 읽기')),
         body: SafeArea(
           top: false,
-          child: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+          child: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
             const Text('내 사건을 조회하는 사이트를 열어 조회한 뒤, "이 화면 읽기"를 누르면 앱이 지금 단계를 정리해요.',
                 style: TextStyle(fontSize: 15, height: 1.6)),
             const SizedBox(height: 10),
             for (final site in caseSites)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: PixelButton(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: SelectionCard(
+                  icon: Icons.account_balance_outlined,
+                  title: '${site.name} 열기',
+                  subtitle: site.hint,
                   onTap: () => _openSite(site),
-                  minHeight: 52,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('${site.name} 열기', style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
-                    Text(site.hint, style: const TextStyle(fontSize: 12, color: Px.sub)),
-                  ]),
                 ),
               ),
             const SizedBox(height: 6),
@@ -165,27 +165,24 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
                 style: TextStyle(fontSize: 14, height: 1.5)),
             const SizedBox(height: 6),
             const Text('앱은 사이트에 로그인·인증을 대신하지 않고 입력한 것도 저장하지 않아요. 읽은 글의 이름·연락처·계좌·사건번호는 보내기 전에 ■■■ 로 가려요.',
-                style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
             const SizedBox(height: 10),
             TextField(
               controller: _input,
               minLines: 6,
               maxLines: 10,
               maxLength: 5000,
-              decoration: const InputDecoration(
-                  border: OutlineInputBorder(), hintText: '여기에 붙여넣기', filled: true, fillColor: Colors.white),
+              decoration: const InputDecoration(hintText: '여기에 붙여넣기'),
             ),
             const SizedBox(height: 6),
-            PixelButton(
-              onTap: _loading ? null : _read,
-              color: Px.blue,
-              minHeight: 52,
-              alignment: Alignment.center,
-              child: Text(_loading ? '읽는 중이에요…' : '결과 찾기',
-                  style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-            ),
+            PrimaryButton(label: _loading ? '읽는 중이에요…' : '결과 찾기', onPressed: _loading ? null : _read),
             const SizedBox(height: 14),
-            if (_error != null) Text(_error!, style: const TextStyle(color: Px.red, fontSize: 14, height: 1.5)),
+            if (_error != null)
+              InformationCard(
+                  color: AppColors.errorLight,
+                  borderColor: const Color(0xFFF2B8B5),
+                  child: Text(_error!,
+                      style: const TextStyle(color: AppColors.error, fontSize: 15, height: 1.5))),
             if (_res != null) ..._result(_res!),
           ]),
         ),
@@ -208,17 +205,19 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     return [
       if (pg != null) ...[
         _box('지금 진행 상황', [
-          Text(pg.headline, style: const TextStyle(fontFamily: Px.title, fontSize: 19, height: 1.4)),
+          Text(pg.headline,
+              style: const TextStyle(
+                  fontSize: 19, fontWeight: FontWeight.w700, height: 1.4, color: AppColors.textPrimary)),
           const SizedBox(height: 4),
           Text(pg.detail, style: const TextStyle(fontSize: 14, height: 1.6)),
           const SizedBox(height: 6),
           const Text('날짜는 화면에 적힌 그대로예요. 이 진행 상황은 내 사건에 저장할 수 있어요.',
-              style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
         ]),
         const SizedBox(height: 10),
       ],
       _box('읽은 결과', [
-        Align(alignment: Alignment.centerLeft, child: PixelTag(o.label, size: 18)),
+        Align(alignment: Alignment.centerLeft, child: StatusBadge(o.label)),
         const SizedBox(height: 6),
         Text('근거가 된 글: "${clearerQuote(o, r.matchedText, _rows)}"', style: const TextStyle(fontSize: 13, height: 1.5)),
         if (r.agency.isNotEmpty)
@@ -232,48 +231,31 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
               : [for (final d in r.dates) '${d.$1.isEmpty ? '' : '${d.$1} '}${d.$2}'])
             Text('· $line', style: const TextStyle(fontSize: 14, height: 1.5)),
           const Text('날짜는 화면에 적힌 그대로예요. 기한은 이 날짜를 직접 확인해서 세어 주세요.',
-              style: TextStyle(fontSize: 12, color: Px.sub, height: 1.5)),
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
         ]),
       ],
       const SizedBox(height: 6),
       Text(r.method == 'ai' ? 'AI 가 읽었어요. 맞는지 꼭 확인해 주세요.' : '글에서 낱말로 찾았어요. 맞는지 확인해 주세요.',
-          style: const TextStyle(fontSize: 12, color: Px.sub)),
+          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
       const SizedBox(height: 10),
       if (pg != null) ...[
-        PixelButton(
-          onTap: () => _continueCounsel(o),
-          color: Px.blue,
-          minHeight: 52,
-          alignment: Alignment.center,
-          child: const Text('이 진행 상황 저장하고 상담하기 ›',
-              style: TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-        ),
-        const SizedBox(height: 8),
-        PixelButton(
-          onTap: () => _openFollowup(pg.awaitingVerdict ? Outcome.verdict : o),
-          minHeight: 48,
-          alignment: Alignment.center,
-          child: Text(pg.awaitingVerdict ? '선고가 나면 할 일 보기 ›' : '"${o.label}" 할 일 보기 ›',
-              style: const TextStyle(fontFamily: Px.title, fontSize: 16)),
+        PrimaryButton(label: '이 진행 상황 저장하고 상담하기 ›', onPressed: () => _continueCounsel(o)),
+        const SizedBox(height: 10),
+        SecondaryButton(
+          onPressed: () => _openFollowup(pg.awaitingVerdict ? Outcome.verdict : o),
+          label: pg.awaitingVerdict ? '선고가 나면 할 일 보기 ›' : '"${o.label}" 할 일 보기 ›',
         ),
       ] else
-        PixelButton(
-          onTap: () => _openFollowup(o),
-          color: Px.blue,
-          minHeight: 52,
-          alignment: Alignment.center,
-          child: Text('"${o.label}" 할 일 보기 ›',
-              style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Colors.white)),
-        ),
+        PrimaryButton(label: '"${o.label}" 할 일 보기 ›', onPressed: () => _openFollowup(o)),
       TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('틀렸어요, 직접 고를게요')),
     ];
   }
 
-  Widget _box(String title, List<Widget> children) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+  Widget _box(String title, List<Widget> children) => InformationCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(title, style: const TextStyle(fontFamily: Px.title, fontSize: 18)),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
           const SizedBox(height: 4),
           ...children,
         ]),

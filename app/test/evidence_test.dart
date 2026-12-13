@@ -112,7 +112,7 @@ void main() {
       });
     }));
     await t.pumpWidget(MaterialApp(
-        home: QaScreen(api: api, stage: CaseStage.trial, seedAnswer: '재판 중이시군요. 연락처 010-1234-5678')));
+        home: QaScreen(showBanner: false, api: api, stage: CaseStage.trial, seedAnswer: '재판 중이시군요. 연락처 010-1234-5678')));
     expect(find.textContaining('재판 중이시군요'), findsOneWidget);
     expect(find.textContaining('5678'), findsNothing);
     await t.enterText(find.byType(TextField), '배상명령은 어떻게 해요?');
