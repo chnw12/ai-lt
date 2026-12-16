@@ -18,7 +18,9 @@ def test_static_messages_bypass_both_providers():
     for q in ["안녕하세요!", "고마워요.", "증거는 어디서 등록해?"]:
         result, gemini, groq = ask(q)
         assert (gemini, groq) == (0, 0)
-        assert result.review.status == "skipped" and result.verification is None
+        assert result.review.status == "skipped"
+        # 상태를 명시해서 보낸다. 비워 보내면 이미 설치된 옛 앱이 인사말 밑에 "법령 원문 확인 실패"를 띄운다
+        assert result.verification.overall == "none" and result.verification.law == "none"
 
 
 def test_definition_keeps_law_and_reviewer_and_only_skips_planning():

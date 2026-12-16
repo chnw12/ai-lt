@@ -126,13 +126,13 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         return AskResponse(
             answer="안녕하세요. 사기 피해 절차에 대해 물어보세요." if greeting else "도움이 필요하면 언제든 물어보세요.",
             citations=[], suggestions=[], scope="general", removed_claims=0,
-            review=ReviewResult(status="skipped", reason="기본 인사 안내"),
+            review=ReviewResult(status="skipped", reason="기본 인사 안내"), verification=Verification(),
         )
     if short in ("증거는 어디서 등록해", "증거는 어디서 등록해요", "증거 보관함 어디 있어요", "증거 보관함 위치"):
         return AskResponse(
             answer="하단 ‘내 사건’에서 해당 사건의 기록을 열고 ‘증거 보관함’ → ‘증거 넣기’를 누르세요.",
             citations=[], suggestions=[], scope="general", removed_claims=0,
-            review=ReviewResult(status="skipped", reason="앱 사용법 안내"),
+            review=ReviewResult(status="skipped", reason="앱 사용법 안내"), verification=Verification(),
         )
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
