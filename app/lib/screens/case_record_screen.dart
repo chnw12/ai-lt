@@ -21,12 +21,14 @@ class CaseRecordScreen extends StatefulWidget {
     this.todo = const [],
     this.saidInCounsel = const [],
     this.notice = false,
+    this.fraudType,
   });
   final CaseRepository repo;
   final int caseId;
   final List<String> todo; // 마지막 상담 답변의 "지금 할 일"
   final List<String> saidInCounsel;
   final bool notice;
+  final String? fraudType; // 상담에서 정해진 사기 유형 (저장 사건에는 없어서 null 이면 재판 단계에서 민사/형사를 묻는다)
 
   @override
   State<CaseRecordScreen> createState() => _CaseRecordScreenState();
@@ -191,6 +193,7 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                           caseId: widget.caseId,
                           facts: DocFacts(
                             stage: b.record.stage,
+                            fraudType: widget.fraudType,
                             amount: b.record.damageAmount,
                             timeline: b.timeline,
                             evidence: b.evidence,

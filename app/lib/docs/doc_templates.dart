@@ -30,13 +30,16 @@ const civilPossibleTypes = {'acquaintance_loan', 'contract', 'jeonse'};
 /// - 불송치 통지(경찰 단계) → 이의신청서. 전세사기피해자 결정 이의신청은 앱 서류가 아니다(외부).
 /// - 민사로 확인되면 앱이 만드는 서류는 추천하지 않는다.
 /// - 민사로 갈 수 있는 유형인데 경찰·검찰 단계가 아니고 민사/형사를 모르면 추천을 보류하고 묻는다.
-/// - 유형을 모르면(옛 저장 사건) 예전처럼 단계만 본다.
+/// - 유형을 모르면(옛 저장 사건) 재판 단계에서만 되묻고, 그 밖의 단계는 단계만 본다.
 DocReco recommendDocs(CaseStage stage, {bool notice = false, String? fraudType, String? procedure}) {
   if (notice && stage == CaseStage.police) return const DocReco({DocKind.objection});
   if (procedure == 'civil') return const DocReco({});
   final criminalStage = stage == CaseStage.police || stage == CaseStage.prosecution;
   if (procedure == null && fraudType != null && civilPossibleTypes.contains(fraudType) && !criminalStage) {
     return const DocReco({}, ask: true);
+  }
+  if (procedure == null && stage == CaseStage.trial && (fraudType == null || fraudType == 'other')) {
+    return const DocReco({}, ask: true); // 유형을 몰라 민사인지 형사재판인지 알 수 없다
   }
   return switch (stage) {
     CaseStage.trial => const DocReco({DocKind.plea, DocKind.restitution}),

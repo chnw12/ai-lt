@@ -16,17 +16,20 @@ void main() {
 
   test('앱 recommendDocs 가 서버 규칙(골든)과 모든 조합에서 같다', () {
     final cases = (jsonDecode(file.readAsStringSync()) as List).cast<Map<String, dynamic>>();
-    expect(cases.length, 15 * 5 * 2 * 3);
+    expect(cases.length, 16 * 5 * 2 * 3); // 15개 유형 + 유형 모름(null)
     for (final c in cases) {
       final r = recommendDocs(CaseStage.values.byName(c['stage'] as String),
-          notice: c['notice'] as bool, fraudType: c['type'] as String, procedure: c['procedure'] as String?);
+          notice: c['notice'] as bool, fraudType: c['type'] as String?, procedure: c['procedure'] as String?);
       expect(r.docs.map((d) => d.name).toSet(), (c['docs'] as List).cast<String>().toSet(), reason: '$c');
       expect(r.ask, c['ask'], reason: '$c');
     }
   });
 
-  test('유형을 모르는 옛 저장 사건은 예전처럼 단계만 본다', () {
-    expect(recommendedDocs(CaseStage.trial), {DocKind.plea, DocKind.restitution});
+  test('유형을 모르는 옛 저장 사건(내 사건→기록 보기): 재판 단계에서는 민사/형사를 먼저 묻고, 나머지는 단계만 본다', () {
+    final r = recommendDocs(CaseStage.trial);
+    expect(r.docs, isEmpty);
+    expect(r.ask, isTrue);
+    expect(recommendedDocs(CaseStage.trial, procedure: 'criminal'), {DocKind.plea, DocKind.restitution});
     expect(recommendedDocs(CaseStage.police, notice: true), {DocKind.objection});
     expect(recommendedDocs(CaseStage.beforeReport), {DocKind.statement});
   });
@@ -56,6 +59,17 @@ void main() {
     expect(find.text('엄벌 탄원서'), findsNothing);
     await t.tap(find.textContaining('형사 고소·재판도 함께'));
     await t.pumpAndSettle();
+    expect(find.text('배상명령 신청서'), findsOneWidget);
+  });
+
+  testWidgets('저장 사건 기록에서 연 서류 화면(유형 없음, 재판 중)도 절차를 먼저 묻고 "재판 중이라" 문장이 맞다', (t) async {
+    await t.pumpWidget(const MaterialApp(home: DocDraftScreen(facts: DocFacts(stage: CaseStage.trial))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('어떤 절차로 진행 중인가요'), findsOneWidget);
+    await t.tap(find.textContaining('형사 (경찰 고소'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('재판 중이라 맨 위 서류를 먼저 추천해요'), findsOneWidget);
+    expect(find.textContaining('재판 중라'), findsNothing);
     expect(find.text('배상명령 신청서'), findsOneWidget);
   });
 }

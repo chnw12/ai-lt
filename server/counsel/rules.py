@@ -95,6 +95,19 @@ def strip_objection_claims(reply: str, todo: list[str]) -> tuple[str, list[str]]
     return " ".join(kept), list(dict.fromkeys(fixed))
 
 
+PREMATURE_OBJECTION_NOTE = ("불송치 결정을 통지받은 뒤에야 이의신청을 할 수 있어요. 아직 결정이 나지 않았다면 지금 지킬 이의신청 기한은 없어요. "
+                            "통지를 받으면 그날부터 기한을 따로 확인하세요.")
+
+
+def strip_premature_objection(reply: str, todo: list[str]) -> tuple[str, list[str], bool]:
+    """불송치 통지를 받지 않은 사건(경찰 단계)에서 AI 가 쓴 이의신청 기간·제출처 문장과 할 일을 뺀다.
+    조회 조문에 245조의7 이 들어 있어서 AI 가 '이의신청 3개월'을 피해자 기한처럼 쓰는 일이 있었다(12/16 노트북 확인)."""
+    kept = [s for s in _sentences(reply) if not (_OBJECTION.search(s) and _RISKY.search(s))]
+    kept_todo = [t for t in todo if not (_OBJECTION.search(t) and _RISKY.search(t))]
+    changed = len(kept) != len(_sentences(reply)) or len(kept_todo) != len(todo)
+    return (" ".join(kept) if changed else reply), kept_todo, changed
+
+
 def mark_unconfirmed(text: str, sentences: list[str]) -> str:
     """교차검토가 지적했고 규칙으로 고치지 못한 문장에는 표시를 남긴다."""
     for s in sentences:

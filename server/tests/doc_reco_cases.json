@@ -4246,5 +4246,285 @@
 "statement"
 ],
 "ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": false,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": false,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": false,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": true,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": true,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "beforeReport",
+"notice": true,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": false,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": false,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": false,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": true,
+"procedure": null,
+"docs": [
+"objection"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": true,
+"procedure": "civil",
+"docs": [
+"objection"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "police",
+"notice": true,
+"procedure": "criminal",
+"docs": [
+"objection"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": false,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": false,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": false,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": true,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": true,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "prosecution",
+"notice": true,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "trial",
+"notice": false,
+"procedure": null,
+"docs": [],
+"ask": true
+},
+{
+"type": null,
+"stage": "trial",
+"notice": false,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "trial",
+"notice": false,
+"procedure": "criminal",
+"docs": [
+"plea",
+"restitution"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "trial",
+"notice": true,
+"procedure": null,
+"docs": [],
+"ask": true
+},
+{
+"type": null,
+"stage": "trial",
+"notice": true,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "trial",
+"notice": true,
+"procedure": "criminal",
+"docs": [
+"plea",
+"restitution"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": false,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": false,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": false,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": true,
+"procedure": null,
+"docs": [
+"statement"
+],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": true,
+"procedure": "civil",
+"docs": [],
+"ask": false
+},
+{
+"type": null,
+"stage": "afterVerdict",
+"notice": true,
+"procedure": "criminal",
+"docs": [
+"statement"
+],
+"ask": false
 }
 ]

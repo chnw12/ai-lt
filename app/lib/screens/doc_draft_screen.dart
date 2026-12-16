@@ -283,6 +283,13 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
     ));
   }
 
+  /// 받침이 있으면 '이라', 없으면 '라' (재판 중 → 이라, 통지서를 받은 상태 → 라)
+  static String _iRa(String s) {
+    final c = s.runes.isEmpty ? 0 : s.runes.last;
+    final hasBatchim = c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 != 0;
+    return hasBatchim ? '이라' : '라';
+  }
+
   // ① 고르기
   List<Widget> _pick() {
     final reco = recommendDocs(widget.facts.stage,
@@ -301,7 +308,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           TextSpan(
               text: widget.notice ? '통지서를 받은 상태' : widget.facts.stage.label,
               style: const TextStyle(fontWeight: FontWeight.bold)),
-          const TextSpan(text: '라 맨 위 서류를 먼저 추천해요.'),
+          TextSpan(text: '${_iRa(widget.notice ? '통지서를 받은 상태' : widget.facts.stage.label)} 맨 위 서류를 먼저 추천해요.'),
         ]),
         style: const TextStyle(fontSize: 15, height: 1.6),
       ),

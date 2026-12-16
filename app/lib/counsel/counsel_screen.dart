@@ -1281,6 +1281,7 @@ class _CounselScreenState extends State<CounselScreen> {
                 todo: a.todo,
                 saidInCounsel: List.of(_typed),
                 notice: _answeredNotice,
+                fraudType: _typeKey,
               ));
     } else {
       pxPush(context, (_) => CaseInputScreen(repo: widget.repo!));

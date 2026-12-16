@@ -18,7 +18,7 @@ void main() {
   );
 
   test('단계별 추천 서류', () {
-    expect(recommendedDocs(CaseStage.trial), {DocKind.plea, DocKind.restitution});
+    expect(recommendedDocs(CaseStage.trial, procedure: 'criminal'), {DocKind.plea, DocKind.restitution});
     expect(recommendedDocs(CaseStage.police, notice: true), {DocKind.objection});
     expect(recommendedDocs(CaseStage.beforeReport), {DocKind.statement});
   });

@@ -264,6 +264,10 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     if objection:
         draft.reply, draft.todo = rules.strip_objection_claims(draft.reply, draft.todo)
         ruled += obj_lines or ["이의신청의 제출처와 기간은 조문을 확인하지 못해 안내하지 않아요. 통지서를 보고 확인하세요."]
+    elif stage == "police":  # 통지를 받지 않았는데 이의신청 기간이 피해자 기한처럼 나오지 않게 한다
+        draft.reply, draft.todo, premature = rules.strip_premature_objection(draft.reply, draft.todo)
+        if premature:
+            ruled.append(rules.PREMATURE_OBJECTION_NOTE)
 
     # 5) 인용 확인 (규칙)
     checked = citation_check.check(
@@ -273,6 +277,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         draft.reply,
         draft.todo,
     )
+    if not objection:  # 통지 없는 사건: 245조의7 에서 나온 이의신청 기한은 피해자 기한이 아니다
+        checked.deadlines = [d for d in checked.deadlines
+                             if not (d.source_id.endswith(rules.OBJECTION_ID_SUFFIX) or (stage == "police" and "이의신청" in d.name))]
     if obj_art is not None:
         if not any(c.id == obj_art.id for c in checked.citations):
             checked.citations += citation_check.match_from_source(" ".join(obj_lines), [obj_art], 1)

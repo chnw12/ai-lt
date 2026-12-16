@@ -158,3 +158,32 @@ def test_ponzi_covers_all_statutory_types_not_only_principal_guarantee():
         assert w in t, w
     assert "필수 조건으로 보지 않는다" in TYPES["ponzi"].hint
     assert "단정하지 않고" in TYPES["ponzi"].hint  # 정보가 부족하면 확인 질문
+
+
+def test_police_help_text_has_no_stop_payment_except_telecom():
+    for k in [k for k in TYPES if k != "other"]:
+        for h in help_for(k):
+            if "지급정지" in h["what"]:
+                assert k in rules.TELECOM_TYPES or h["name"].startswith("돈을 보낸"), (k, h)  # 112 설명에 모든 유형이 지급정지를 요청한다고 쓰지 않는다
+
+
+def test_premature_objection_deadline_removed_when_no_notice():
+    """12/16: 보이스피싱 경찰 단계 답에 '이의신청 3개월'이 피해자 기한처럼 나오던 문제. 통지가 없으면 빼고, 있으면 유지."""
+    from counsel.pipeline import DraftOut
+    from tests.test_counsel import A1
+    d = DraftOut(
+        reply="신고하세요. 이의신청은 통지를 받은 날부터 3개월 이내에 하세요.",
+        todo=["이의신청 기한 3개월 안에 서류 내기", "증거 모으기"],
+        citations=[{"id": A1.id, "quote": "10일 이내에 이의를 신청할 수 있다"}],
+        deadlines=[{"name": "이의신청 기한", "value": "10일 이내", "source_id": A1.id,
+                    "sentence": "고소인은 통지를 받은 날부터 10일 이내에 이의를 신청할 수 있다."}],
+        questions=[])
+    client, _ = make_client(d)
+    body = client.post("/counsel", json={"stage": "police", "message": "보이스피싱 신고했어요", "fraud_type": "phishing"}).json()
+    assert body["deadlines"] == []
+    assert "3개월" not in body["reply"] and not any("이의신청" in t and "3개월" in t for t in body["todo"])
+    assert "통지받은 뒤에야" in body["reply"] or "통지받은 뒤에야" in " ".join(body.get("rule_notes", []) or [body["reply"]])
+    # 통지를 받았다고 누른 경우에는 기한을 그대로 보여준다
+    body = client.post("/counsel", json={"stage": "police", "event": "notice", "message": "불송치 통지를 받았어요",
+                                         "fraud_type": "phishing"}).json()
+    assert any("이의신청" in x["name"] for x in body["deadlines"])

@@ -16,7 +16,7 @@ PROCS = [None, "civil", "criminal"]
 
 
 def _all_cases():
-    for t in REAL:
+    for t in [*REAL, None]:
         for st in STAGES:
             for notice in (False, True):
                 for proc in PROCS:
@@ -67,8 +67,10 @@ def test_jeonse_decision_objection_is_not_the_criminal_objection_doc():
     assert "objection" not in recommend("jeonse", "trial", procedure="civil")[0]
 
 
-def test_unknown_type_keeps_old_behavior_for_saved_cases():
-    assert recommend(None, "trial") == (["plea", "restitution"], False)
+def test_unknown_type_asks_at_trial_only_for_saved_cases():
+    assert recommend(None, "trial") == ([], True)  # 내 사건→기록 보기 경로(유형 없음)에서도 바로 추천하지 않는다
+    assert recommend("other", "trial") == ([], True)
+    assert recommend(None, "trial", procedure="criminal") == (["plea", "restitution"], False)
     assert recommend(None, "police", notice=True) == (["objection"], False)
     assert recommend(None, "beforeReport") == (["statement"], False)
 
