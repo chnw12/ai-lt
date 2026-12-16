@@ -88,6 +88,7 @@ class CounselAnswer {
     required this.howMade,
     required this.disclaimer,
     this.fraudLabel,
+    this.fraudType,
     this.typeTips = const [],
     this.typeHelp = const [],
     this.tipsByAi = false,
@@ -105,6 +106,7 @@ class CounselAnswer {
   final List<AgentStep> howMade;
   final String disclaimer;
   final String? fraudLabel; // 사기 유형 (5주차). 서버가 "기타"로 판단하면 null
+  final String? fraudType; // 사기 유형 키 (서류 추천에 쓴다). 옛 서버 응답엔 없음
   final List<String> typeTips; // 유형별 먼저 챙길 것 (규칙으로 만든 글, tipsByAi 면 AI가 정리)
   final List<(String name, String contact, String what)> typeHelp; // 유형별 도움받을 곳
   final bool tipsByAi; // true 면 "AI가 정리한 안내" 표시
@@ -125,6 +127,7 @@ class CounselAnswer {
         howMade: howMade,
         disclaimer: disclaimer,
         fraudLabel: fraudLabel,
+        fraudType: fraudType,
         typeTips: typeTips,
         typeHelp: typeHelp,
         tipsByAi: tipsByAi,
@@ -156,6 +159,7 @@ class CounselAnswer {
         fraudLabel: (j['fraud_label'] == null || j['fraud_label'] == '기타 사기')
             ? null
             : j['fraud_label'] as String?,
+        fraudType: j['fraud_type'] as String?,
         typeTips: ((j['type_tips'] as List?) ?? const []).cast<String>(),
         typeHelp: [
           for (final h in (j['type_help'] as List?) ?? const [])

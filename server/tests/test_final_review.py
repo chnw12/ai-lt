@@ -119,7 +119,7 @@ def test_invest_does_not_apply_ponzi_law_blanket():
     assert not any("유사수신" in q for q in TYPES["invest"].queries)
     assert any("유사수신" in q for q in TYPES["ponzi"].queries)
     t = " ".join(TYPES["invest"].tips)
-    assert "인가·등록 없이 불특정 다수" in t and "원금 보장" in t
+    assert "인가·등록 없이 불특정 다수" in t and "손실 보전" in t
 
 
 def test_acquaintance_loan_is_civil_and_deadline_is_debtors():
@@ -150,3 +150,11 @@ def test_secrets_never_reach_external_ai():
     seen = " ".join(llm.seen)
     for leak in ("9012", "771920", "4455667", "1234567", "456789", "123456"):
         assert leak not in seen, leak
+
+
+def test_ponzi_covers_all_statutory_types_not_only_principal_guarantee():
+    t = " ".join(TYPES["ponzi"].tips) + TYPES["ponzi"].hint
+    for w in ("출자금", "원금 이상 지급", "재매입", "손실 보전", "인가·등록", "불특정 다수"):
+        assert w in t, w
+    assert "필수 조건으로 보지 않는다" in TYPES["ponzi"].hint
+    assert "단정하지 않고" in TYPES["ponzi"].hint  # 정보가 부족하면 확인 질문

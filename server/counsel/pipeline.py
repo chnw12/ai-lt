@@ -12,7 +12,7 @@ import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, fraud_types, korean, review, rules, verify
+from . import citation_check, doc_reco, fraud_types, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource, normalize_query
 from .llm import StructuredLLM
@@ -20,15 +20,6 @@ from .redact import redact
 from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse, Deadline
 
 log = logging.getLogger("counsel.pipeline")
-
-# 지금 단계별 서류 초안 추천 (목업 7번)
-DOC_HINT = {
-    "beforeReport": "진술서(피해 경위서)",
-    "police": "진술서(피해 경위서)",
-    "prosecution": "진술서",
-    "trial": "엄벌 탄원서·배상명령 신청서",
-    "afterVerdict": "진술서",
-}
 
 # 단계별 기본 조회 조문. AI 가 고른 조문이 없어도 최소한 이것은 조회한다.
 # 조문 번호는 출발점일 뿐이고, 실제 글은 법제처에서 받아온 원문만 쓴다.
@@ -337,7 +328,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
             v.review, v.overall = "held", "held"
         steps.append(AgentStep(name="교차검토", did=did, status=st))
 
-    doc_hint = "이의신청서" if req.event == "notice" and stage == "police" else DOC_HINT[stage]
+    doc_hint = doc_reco.hint_text(ftype, stage, req.event == "notice", req.procedure)  # 앱 recommendedDocs 와 같은 표
     questions = [redact(q)[0] for q in draft.questions][:2]
 
     return CounselResponse(

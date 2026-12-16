@@ -1153,7 +1153,13 @@ class _CounselScreenState extends State<CounselScreen> {
         ]),
       );
 
-  DocFacts _factsFromCounsel() => DocFacts(stage: _stage, saidInCounsel: List.of(_typed));
+  /// 서류 추천에 쓸 사기 유형 키: 사용자가 고른 것, 없으면 서버가 정리한 것 ('기타'면 null)
+  String? get _typeKey {
+    final k = (_fraudType != null && _fraudType!.isNotEmpty) ? _fraudType : _answer?.fraudType;
+    return (k == null || k == 'other') ? null : k;
+  }
+
+  DocFacts _factsFromCounsel() => DocFacts(stage: _stage, fraudType: _typeKey, saidInCounsel: List.of(_typed));
 
   Future<DocFacts> _facts() async {
     if (widget.repo != null && _caseId != null) {
@@ -1161,6 +1167,7 @@ class _CounselScreenState extends State<CounselScreen> {
       if (b != null) {
         return DocFacts(
           stage: _stage,
+          fraudType: _typeKey,
           amount: b.record.damageAmount,
           timeline: b.timeline,
           evidence: b.evidence,

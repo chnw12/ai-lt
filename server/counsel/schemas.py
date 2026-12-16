@@ -41,6 +41,7 @@ class CounselRequest(BaseModel):
     stage: Stage
     message: str = Field(min_length=1, max_length=2000)
     event: Literal["none", "notice"] = "none"  # "통지서를 받았어요" 버튼이면 notice
+    procedure: Literal["civil", "criminal"] | None = None  # 민사/형사 (모르면 비움, 서류 추천에만 쓴다)
     case_summary: str = Field(default="", max_length=3000)
     timeline: list[TimelineIn] = Field(default_factory=list, max_length=50)
     evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)

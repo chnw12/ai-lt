@@ -46,6 +46,7 @@ enum _S { pick, fill, draft, done }
 class _DocDraftScreenState extends State<DocDraftScreen> {
   _S _step = _S.pick;
   DocKind _doc = DocKind.statement;
+  late String? _procedure = widget.facts.procedure; // 민사/형사 (유형상 헷갈릴 때 사용자가 고른다)
   final Map<String, List<String>> _ans = {};
   bool _editing = false;
   bool _edited = false;
@@ -284,7 +285,11 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
 
   // ① 고르기
   List<Widget> _pick() {
-    final rec = recommendedDocs(widget.facts.stage, notice: widget.notice);
+    final reco = recommendDocs(widget.facts.stage,
+        notice: widget.notice, fraudType: widget.facts.fraudType, procedure: _procedure);
+    final rec = reco.docs;
+    if (reco.ask) return _askProcedure();
+    if (_procedure == 'civil' && rec.isEmpty) return _civilNote();
     final order = [
       ...DocKind.values.where(rec.contains),
       ...DocKind.values.where((k) => !rec.contains(k))
@@ -327,6 +332,41 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           '대한법률구조공단(132)에 물어보세요.'),
     ];
   }
+
+  /// 민사인지 형사인지 모를 때: 서류를 정하기 전에 먼저 묻는다 (유형만으로 단정하지 않는다)
+  List<Widget> _askProcedure() => [
+        const Text('어떤 절차로 진행 중인가요?\n민사와 형사는 필요한 서류가 달라서 먼저 여쭤봐요.',
+            style: TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 12),
+        for (final (v, t, d) in const [
+          ('civil', '민사 (돈 돌려받는 소송·지급명령)', '상대에게 빌려준 돈·보증금을 돌려 달라고 법원에 신청하는 절차'),
+          ('criminal', '형사 (경찰 고소·형사재판)', '사기 혐의로 고소했거나 형사재판 중인 절차'),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: PixelButton(
+              onTap: () => setState(() => _procedure = v),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(t, style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
+                const SizedBox(height: 4),
+                Text(d, style: const TextStyle(fontSize: 13, color: Px.sub, height: 1.5)),
+              ]),
+            ),
+          ),
+        _note('잘 모르겠다면 지금은 서류를 정하지 않아도 돼요. 상담에서 지급명령·소송 같은 절차를 먼저 확인해 보세요.'),
+      ];
+
+  List<Widget> _civilNote() => [
+        const Text('민사 절차에는 이 앱이 만드는 서류 초안이 없어요.\n탄원서·배상명령 신청서는 형사재판에서만 쓰는 서류예요.',
+            style: TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 12),
+        _note('지급명령·소액 소송·강제집행은 상담 답변의 안내를 따르고, 신청서는 법원 전자소송(ecfs.scourt.go.kr)에서 작성해요. '
+            '대한법률구조공단(132)에서 무료 상담도 받을 수 있어요.'),
+        TextButton(
+            onPressed: () => setState(() => _procedure = 'criminal'),
+            child: const Text('형사 고소·재판도 함께 하고 있어요')),
+      ];
 
   // ② 확인 + 질문
   List<Widget> _fill() {
