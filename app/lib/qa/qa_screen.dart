@@ -18,9 +18,10 @@ import '../widgets/info_widgets.dart';
 import '../widgets/pixel_office_banner.dart';
 
 class QaScreen extends StatefulWidget {
-  const QaScreen({super.key, this.api, this.stage, this.seedAnswer, this.initialQuestion, this.showBanner = true});
+  const QaScreen({super.key, this.api, this.stage, this.seedAnswer, this.initialQuestion, this.showBanner = true, this.onStageChange});
   final bool showBanner; // 글로만 보기에서는 배너를 숨긴다
   final GuideApi? api;
+  final void Function(CaseStage)? onStageChange; // 대화에서 단계가 바뀐 걸 알았을 때 (사건 기록에 저장)
   final CaseStage? stage; // 내 사건 단계를 알면 그 단계에 맞춰 답한다
   final String? initialQuestion; // 상담 답변 아래 입력창에서 넘어온 첫 질문(바로 보냄)
   final String? seedAnswer; // 상담 답변에서 이어 올 때: 앞 답변을 첫 말풍선으로 두고 기억한다
@@ -64,6 +65,7 @@ class _QaScreenState extends State<QaScreen> {
   final List<_Turn> _turns = [];
   bool _busy = false;
   String? _lastQuestion;
+  late CaseStage? _stage = widget.stage;
 
   @override
   void initState() {
@@ -107,14 +109,36 @@ class _QaScreenState extends State<QaScreen> {
     });
     _toEnd();
     try {
-      final a = await _api.ask(masked.text, history, stage: widget.stage?.name);
-      if (mounted) setState(() => _turns.add(_Turn.bot(a)));
+      final a = await _api.ask(masked.text, history, stage: _stage?.name);
+      if (mounted) {
+        setState(() => _turns.add(_Turn.bot(a)));
+        final next = a.suggestedStage == null ? null : CaseStage.fromName(a.suggestedStage!);
+        if (_stage != null && next != null && next.index > _stage!.index) _askStageMove(next);
+      }
     } on CounselApiException catch (e) {
       if (mounted) setState(() => _turns.add(_Turn.err(e.message)));
     } finally {
       if (mounted) setState(() => _busy = false);
       _toEnd();
     }
+  }
+
+  /// 말한 내용으로 보아 단계가 넘어간 것 같으면 한 번 물어보고, 맞다면 이후 답을 새 단계로 이어 간다
+  Future<void> _askStageMove(CaseStage next) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('"${next.label}" 단계로 넘어갈까요?'),
+        content: Text('말씀하신 내용으로 보면 지금은 "${next.label}" 단계 같아요. 넘어가면 이어지는 답과 추천 질문이 이 단계에 맞춰지고, 사건 기록에도 저장돼요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('아니요')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('네, 넘어가요')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _stage = next);
+    widget.onStageChange?.call(next);
   }
 
   /// 못 받은 법령만 다시 조회한다 (AI 재호출 없음). 답 글은 그대로, 상태만 바뀐다.
@@ -149,7 +173,7 @@ class _QaScreenState extends State<QaScreen> {
             : (last.ans?.suggestions ?? (last.error ? const <String>[] : const <String>[])));
     return Scaffold(
       appBar: AppBar(
-          title: Text(widget.stage == null ? '궁금한 것 물어보기' : '이어서 물어보기 · ${widget.stage!.label}')),
+          title: Text(_stage == null ? '궁금한 것 물어보기' : '이어서 물어보기 · ${_stage!.label}')),
       body: Column(children: [
         Expanded(
           child: ListView(
@@ -158,11 +182,11 @@ class _QaScreenState extends State<QaScreen> {
               children: [
                 if (widget.showBanner)
                   const Padding(padding: EdgeInsets.only(bottom: 14), child: PixelOfficeBanner(height: 70)),
-                if (widget.stage != null)
+                if (_stage != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Row(children: [
-                      StatusBadge(widget.stage!.label),
+                      StatusBadge(_stage!.label),
                       const SizedBox(width: 8),
                       const Flexible(
                           child: Text('앞선 상담 내용을 이어서 답해요',

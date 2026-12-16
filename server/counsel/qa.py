@@ -14,7 +14,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import case_state, citation_check, consistency, korean, review, rules, verify
+from . import case_state, citation_check, consistency, korean, progress, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
@@ -43,6 +43,7 @@ class AskResponse(BaseModel):
     removed_claims: int
     review: ReviewResult | None = None
     verification: Verification | None = None
+    suggested_stage: Stage | None = None  # 말한 내용으로 보아 단계가 바뀐 것 같을 때 (앱이 화면 단계를 바꿔 보여 줌)
     disclaimer: str = DISCLAIMER
 
 
@@ -136,6 +137,19 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         )
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
+    # 사용자가 말한 진행 상황(경찰에 신고했다·고소장을 냈다). 고소 전 단계에서만 읽는다.
+    filing = None
+    if req.stage in (None, "beforeReport"):
+        filing = progress.filing_status([*(h.text for h in req.history[-8:] if h.role == "user"), req.question])
+    if filing == progress.AMBIGUOUS and progress.only_ambiguous_short(req.question):
+        return AskResponse(
+            answer=progress.AMBIGUOUS_ANSWER, citations=[], suggestions=progress.SUGGEST[progress.AMBIGUOUS],
+            scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="신고·고소 구분 되묻기"), verification=Verification(),
+        )
+    eff_stage = "police" if filing == progress.COMPLAINT else req.stage
+    note = {progress.COMPLAINT: progress.COMPLAINT_NOTE, progress.REPORT_ONLY: progress.REPORT_ONLY_NOTE,
+            progress.AMBIGUOUS: progress.AMBIGUOUS_NOTE}.get(filing or "", "")
     # 맥락 없는 단순 정의 질문은 이미 아래 topic_queries에 조회 조문이 정해져 있다.
     # 답변 생성, 원문 대조, 교차검토는 그대로 수행한다.
     if not hist and not req.stage and re.fullmatch(
@@ -178,7 +192,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
 
     out = await llm.ask(
         ANSWER_SYSTEM + rules.PROMPT,
-        f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[req.stage] if req.stage else '모름(일반 설명)'}\n앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
+        f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[eff_stage] if eff_stage else '모름(일반 설명)'}\n{('사용자 진행 상황: ' + note + chr(10)) if note else ''}앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
         AnswerOut,
         max_tokens=2000,
     )
@@ -187,6 +201,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     out.answer = korean.drop_mixed_sentences(out.answer, allowed) or \
         "답변 글을 제대로 만들지 못했어요. 같은 질문을 한 번 더 해 주세요."
     out.suggestions = korean.keep_clean(out.suggestions, allowed)
+    if filing:  # 이미 한 일을 다시 묻게 하는 추천 질문을 막고, 진행 상황에 맞는 질문으로 바꾼다
+        out.suggestions = progress.SUGGEST[filing]
     ruled: list[str] = []
     said = " ".join([q, *hist])
     if rules.is_trade_text(said):
@@ -214,6 +230,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
                       len(checked.citations), checked.removed, rv)
     v.failed_queries = failed
+    if checked.citations and v.law != "failed":  # 화면에 보이는 근거 수와 맞춘다 (조회만 하고 안 쓴 조문은 세지 않음)
+        v.law_count = min(v.law_count, len(checked.citations))
     checked.reply = rules.mark_unconfirmed(checked.reply, [n.sentence for n in rv.notes])
     checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or checked.reply
     if needs_law and v.law != "done":
@@ -241,6 +259,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         removed_claims=checked.removed,
         review=rv,
         verification=v,
+        suggested_stage="police" if filing == progress.COMPLAINT else None,
     )
 
 

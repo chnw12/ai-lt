@@ -132,3 +132,55 @@ def test_stage_is_passed_to_answer():
 def test_unknown_stage_rejected():
     r = make(FakeLLM()).post("/ask", json={"question": "배상명령이 뭐예요?", "stage": "nope"})
     assert r.status_code == 422
+
+
+# ---- 진행 상황 반영 (12/17): 신고 vs 고소, 단계 전환 ----
+import pytest
+from counsel import progress
+
+
+@pytest.mark.parametrize("text,want", [
+    ("경찰서에 고소장 냈어요", progress.COMPLAINT), ("어제 고소했는데 어떻게 돼요", progress.COMPLAINT),
+    ("고소장 접수했어요", progress.COMPLAINT), ("고소장 접수됐어", progress.COMPLAINT),
+    ("신고만 했어요", progress.REPORT_ONLY), ("고소는 아직 안 했어요", progress.REPORT_ONLY),
+    ("경찰가서 신고했어", progress.AMBIGUOUS), ("112에 신고했어요", progress.AMBIGUOUS),
+    ("고소장은 어떻게 써요", None), ("고소하려고요", None), ("신고는 어디서 해요", None), ("사기 당했어요", None),
+])
+def test_filing_status(text, want):
+    assert progress.filing_status([text]) == want
+
+
+def test_filing_status_later_wins():
+    assert progress.filing_status(["경찰가서 신고했어", "고소장 접수했어요"]) == progress.COMPLAINT
+    assert progress.filing_status(["경찰가서 신고했어", "신고만 했어요"]) == progress.REPORT_ONLY
+
+
+def test_short_report_asks_back_without_ai():
+    llm = FakeLLM()
+    body = make(llm).post("/ask", json={"question": "경찰가서 신고했어", "stage": "beforeReport"}).json()
+    assert "고소장을 접수하셨나요" in body["answer"] and llm.seen == []
+    assert "고소장은 어떻게 쓰나요?" not in body["suggestions"]
+
+
+def test_complaint_moves_stage():
+    llm = FakeLLM()
+    body = make(llm).post("/ask", json={"question": "경찰서에 고소장 냈어요", "stage": "beforeReport"}).json()
+    assert body["suggested_stage"] == "police"
+    assert any("사건번호" in s for s in body["suggestions"])
+    assert "이미 한 신고는 다시 하라고 하지 않는다" in llm.seen[-1] and "고소장을 접수했다" in llm.seen[-1]
+
+
+def test_report_only_keeps_stage_and_explains():
+    llm = FakeLLM()
+    body = make(llm).post("/ask", json={"question": "신고만 했어요. 이제 어떻게 해요?", "stage": "beforeReport"}).json()
+    assert body["suggested_stage"] is None and "신고와 고소는 다르다" in llm.seen[-1]
+
+
+def test_no_stage_change_when_already_police():
+    body = make(FakeLLM()).post("/ask", json={"question": "고소장 냈어요", "stage": "police"}).json()
+    assert body["suggested_stage"] is None
+
+
+def test_law_count_matches_citations():
+    body = make(FakeLLM()).post("/ask", json={"question": "배상명령이 뭐예요?"}).json()
+    assert body["verification"]["law_count"] <= len(body["citations"])

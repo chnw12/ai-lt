@@ -88,6 +88,7 @@ class QaAnswer {
   final String scope; // general | my_case | off_topic
   final String disclaimer;
   final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
+  String? suggestedStage; // 서버가 대화에서 읽은 새 단계 (없으면 null)
 
   /// 다시 조회한 법령을 더하고 상태만 바꾼다 (답 글은 그대로)
   QaAnswer rechecked(List<(String, String)> articles, Object verification) => QaAnswer(
@@ -97,7 +98,8 @@ class QaAnswer {
       scope,
       disclaimer,
       review,
-      verification);
+      verification)
+    ..suggestedStage = suggestedStage;
 
   factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
         j['answer'] as String,
@@ -110,7 +112,7 @@ class QaAnswer {
         j['disclaimer'] as String,
         ReviewInfo.fromJson(j['review']),
         j['verification'],
-      );
+      )..suggestedStage = j['suggested_stage'] as String?;
 }
 
 /// 사건 조회 화면 읽기 결과 (서버 status.py)

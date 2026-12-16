@@ -1177,8 +1177,20 @@ class _CounselScreenState extends State<CounselScreen> {
             showBanner: _dot,
             api: widget.guideApi,
             stage: _stage,
+            onStageChange: _moveStage,
             seedAnswer: a.reply,
             initialQuestion: t.isEmpty ? null : t));
+  }
+
+  /// 이어서 묻기에서 단계가 넘어갔을 때: 화면 단계와 사건 기록에 반영
+  Future<void> _moveStage(CaseStage next) async {
+    if (mounted) setState(() => _stage = next);
+    final repo = widget.repo, id = _caseId;
+    if (repo == null || id == null) return;
+    final b = await repo.load(id);
+    if (b == null) return;
+    await repo.save(CaseBundle(
+        record: b.record.copyWith(stage: next), timeline: b.timeline, evidence: b.evidence));
   }
 
   Widget _gap(Widget w) => Padding(padding: const EdgeInsets.only(bottom: 12), child: w);
