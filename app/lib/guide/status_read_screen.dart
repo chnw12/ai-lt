@@ -14,6 +14,7 @@ import '../ui/pixel.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/info_widgets.dart';
 import 'case_progress.dart';
+import 'paste_compact.dart';
 import 'followup_screen.dart';
 import 'guide_api.dart';
 import 'status_web_screen.dart';
@@ -93,7 +94,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
       setState(() => _error = '화면에서 글을 찾지 못했어요. 조회 결과가 뜬 뒤에 눌러 주세요.');
       return;
     }
-    _input.text = text.length > 5000 ? text.substring(0, 5000) : text;
+    _input.text = text.length > 20000 ? text.substring(text.length - 20000) : text;
     await _read();
   }
 
@@ -101,7 +102,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     final text = _input.text.trim();
     if (text.isEmpty || _loading) return;
     // 원본은 기기 안에만 남는다. 보낼 글을 먼저 보여 준다.
-    final masked = await confirmSend(context, Redactor().redact(text).text);
+    final masked = await confirmSend(context, compactPaste(Redactor().redact(text).text));
     if (masked == null || !mounted) return;
     setState(() {
       _loading = true;
@@ -174,7 +175,7 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
               controller: _input,
               minLines: 6,
               maxLines: 10,
-              maxLength: 5000,
+              maxLength: 20000,
               decoration: const InputDecoration(hintText: '여기에 붙여넣기'),
             ),
             const SizedBox(height: 6),
