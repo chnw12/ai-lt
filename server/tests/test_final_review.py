@@ -1,0 +1,104 @@
+"""최종 검수 (12/16): 15개 유형 가상 사건, 개인정보 가림, 서류 기능 표시. 가상 자료만, AI·법령 서버는 가짜.
+실제 AI 호출 테스트가 아니다 — 배선(유형·단계·안내·기한 출처·가림)만 본다."""
+import re
+from pathlib import Path
+
+import pytest
+
+from counsel import rules
+from counsel.fraud_types import DOC_SUPPORT, TYPES, help_for, normalize
+from counsel.redact import MASK, redact
+from tests.test_counsel import GOOD, make_client
+
+ROOT = Path(__file__).resolve().parents[2]
+PII = "연락처 010-1234-5678, 계좌 110-123-456789, 인증번호는 482913입니다, 서울특별시 강남구 테헤란로 123 4층 502호, 피해자: 홍길동, 2026고단1234"
+CASES = {  # 유형: (가상 사건 글, 단계)
+    "secondhand": ("중고나라에서 노트북을 샀는데 입금하고 연락이 끊겼어요", "beforeReport"),
+    "shopping": ("가짜 쇼핑몰에서 카드로 결제했는데 사이트가 사라졌어요", "beforeReport"),
+    "phishing": ("검찰 수사관이라며 안전계좌로 돈을 옮기라고 해서 보이스피싱 당했어요", "beforeReport"),
+    "account_takeover": ("카톡 메신저로 딸을 사칭해 급하다며 송금하라고 했어요", "beforeReport"),
+    "smishing": ("택배 문자 링크를 눌렀더니 앱이 깔렸어요", "beforeReport"),
+    "sextortion": ("몸캠 영상을 퍼뜨리겠다고 협박해요", "police"),
+    "job_scam": ("알바 구인이라며 통장과 체크카드를 보냈어요", "police"),
+    "jeonse": ("전세 보증금을 못 돌려받고 집주인이 연락이 안 돼요", "police"),
+    "ticket": ("콘서트 티켓을 산다고 상품권 핀번호를 보냈어요", "beforeReport"),
+    "game_item": ("게임 아이템 거래를 하다 돈만 받고 잠적했어요", "police"),
+    "contract": ("인테리어 업체에 계약금을 줬는데 시공을 안 해요", "police"),
+    "invest": ("코인 리딩방에서 출금 수수료를 더 내라고 해요", "police"),
+    "ponzi": ("원금 보장을 약속한 유사수신 다단계에 여러 명이 당했어요", "prosecution"),
+    "romance": ("로맨스 스캠으로 해외 군인이라며 선물 비용을 요구했어요", "beforeReport"),
+    "acquaintance_loan": ("친구에게 빌려준 돈을 안 갚아요, 차용증이 있어요", "trial"),
+}
+
+
+def test_fifteen_cases_cover_all_types():
+    assert set(CASES) == {k for k in TYPES if k != "other"}
+
+
+@pytest.mark.parametrize("key", list(CASES))
+def test_case_recognized_and_guided(key):
+    text, stage = CASES[key]
+    assert normalize(text) == key, (key, normalize(text))  # 한글 글에서 유형 인식
+    client, llm = make_client(GOOD)
+    body = client.post("/counsel", json={"stage": stage, "message": f"{text}. {PII}", "fraud_type": key}).json()
+    assert body["fraud_type"] == key
+    if stage in ("beforeReport", "police"):  # 늦은 단계에서는 유형 안내를 보여주지 않는 게 기존 규칙
+        assert body["type_tips"] and body["type_help"], key
+        assert body["type_help"] == help_for(key)
+    seen = " ".join(llm.seen)
+    for leak in ("010-1234-5678", "110-123-456789", "482913", "테헤란로 123", "홍길동", "2026고단1234"):
+        assert leak not in seen, (key, leak)  # 외부 AI 로 안 나감
+    for d in body["deadlines"]:  # 기한은 조회된 조문 글에 있는 것만
+        assert d["source_id"].startswith("law:")
+
+
+def test_trade_types_never_get_stop_payment_advice():
+    for key in rules.TRADE_TYPES:
+        assert "지급정지" not in " ".join(TYPES[key].tips) or "아닐 수" in " ".join(TYPES[key].tips)
+
+
+@pytest.mark.parametrize("raw,leak", [
+    ("인증번호 123456", "123456"), ("OTP: 884211", "884211"), ("핀번호 1234-5678-9012-3456", "9012"),
+    ("문화상품권 1234-5678-9012-123456", "123456"), ("서울특별시 강남구 테헤란로 123 4층 502호", "테헤란로"),
+    ("경기도 성남시 분당구 판교로 12-3", "판교로"), ("역삼동 123-4번지", "123-4"),
+    ("010-1234-5678", "5678"), ("900101-1234567", "1234567"), ("사건번호 2026형제12345", "12345"),
+    ("계좌 110-123-456789", "456789"), ("예금주: 김철수", "김철수"),
+])
+def test_sensitive_values_are_masked(raw, leak):
+    out, n = redact(raw)
+    assert n >= 1 and leak not in out and MASK in out
+
+
+def test_redact_does_not_eat_normal_text():
+    for t in ["정도로 100원 보냈고 2026-11-02에 35만원", "3층에서 만나기로 했어요", "1번 출구 앞에서 거래"]:
+        assert redact(t)[0] == t, t
+
+
+def test_doc_support_matches_real_app():
+    dart = (ROOT / "app/lib/docs/doc_templates.dart").read_text(encoding="utf-8")
+    kinds = re.findall(r"^\s+(\w+)\('", dart.split("enum DocKind {")[1].split(";")[0], re.M)
+    assert sorted(kinds) == sorted(DOC_SUPPORT["app_draft"])
+    from counsel.draft import DocKind
+    assert sorted(DocKind.__args__) == sorted(DOC_SUPPORT["app_draft"])
+    # 앱이 만들지 않는 서류를 '작성 가능'으로 쓰지 않는다
+    assert "고소장" in DOC_SUPPORT["guide_only"] and "내용증명" in DOC_SUPPORT["guide_only"]
+    assert "지급명령 신청서" in DOC_SUPPORT["guide_only"]
+    for name in DOC_SUPPORT["guide_only"] + DOC_SUPPORT["external"]:
+        assert name not in " ".join(DOC_SUPPORT["app_draft"])
+
+
+def test_new_phishing_policy_text():
+    t = " ".join(TYPES["romance"].tips)
+    assert "재화·용역" in t and "신청할 기한이 아니에요" in t  # 유지 기간과 신청 기한 구분
+    assert "일반 개인 간 거래 사기는 해당이 안 될 수 있" in " ".join(TYPES["secondhand"].tips)
+
+
+def test_smishing_split_by_situation():
+    t = " ".join(TYPES["smishing"].tips)
+    for w in ("링크만", "앱이 깔렸다면", "입력했다면", "돈이 빠져나갔다면"):
+        assert w in t
+
+
+def test_invest_vs_ponzi_and_jeonse_objection_split():
+    assert "유사수신" in " ".join(TYPES["invest"].tips) and "여럿" in " ".join(TYPES["ponzi"].tips)
+    assert "전세사기피해자 결정" in " ".join(TYPES["jeonse"].tips) and "형사소송법" in " ".join(TYPES["jeonse"].tips)

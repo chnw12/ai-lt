@@ -30,6 +30,17 @@ _TITLED = re.compile(r"((?<![가-힣]))([김이박최정강조윤장임한오서
 _NOT_NAMES = frozenset("고객 선생 사장 정보 이름 성함 연락 주소 계좌 확인 신청 상대 모름 미상 없음 조사 구속 전화 성명 주장 진술 선고 인적 연락처 전화번 계좌번 담당자 상대방 이번에 지난번 이모부 고모부 시어머 시아버 공무원 피해자 피고인 피의자 고소인 신청인 대리인 이사장 부사장 경찰관 수사관 변호사 선생님 사장님 주인님 정보는 주식회".split())
 _JOSA = "은는을를의도로서게고며면데요지에"
 
+# 인증번호·핀번호·비밀번호 같은 값 (12/16). 앞말은 남기고 값만 가린다. 앱 redactor.dart 와 같은 규칙.
+_SECRET = re.compile(r"((?:인증\s?(?:번호|코드|문자)|OTP|otp|보안\s?코드|핀\s?번호|PIN|pin|비밀번호|CVC|CVV|cvc|cvv)(?:은|는|이|가)?\s*[:：]?\s*)(\d[\d-]{2,22}\d|\d{4,24})")
+# 상품권 핀(하이픈 18~19자리, 붙여 쓴 17~20자리)
+_PIN = re.compile(_ND_L + r"(?:\d{4}-\d{4}-\d{4}-\d{4,6}|\d{17,20})" + _ND_R)
+# 상세 주소: 시·구·군 이름 뒤 도로명+번호, 지번+번지, 아파트 동호수. 시·구가 없는 '정도로 100원' 같은 말은 건드리지 않는다.
+_ADDRESS = [
+    re.compile(r"(?:[가-힣]{2,}(?:시|도|구|군)\s)+[가-힣0-9]{1,15}(?:대로|로|길)\s?\d{1,4}(?:-\d{1,3})?(?:\s?(?:\d{1,4}동|\d{1,4}층|\d{1,4}호))*"),
+    re.compile(r"[가-힣]{1,10}(?:동|읍|면|리)\s?\d{1,4}(?:-\d{1,4})?\s?번지(?:\s?\d{1,4}호)?"),
+    re.compile(_ND_L + r"\d{1,4}동\s?\d{1,4}호" + _ND_R),
+]
+
 # 계좌번호처럼 보이는 숫자 (하이픈 포함 가능, 숫자만 10~16자리). 날짜(2026-11-02)는 자리 수가 모자라 안 걸림
 _ACCOUNT = re.compile(_ND_L + r"\d[\d-]{8,20}\d" + _ND_R)
 
@@ -54,6 +65,14 @@ def redact(text: str) -> tuple[str, int]:
             count += 1
             return m.group(1) + MASK
         text = pat.sub(sub, text)
+    def secret(m: re.Match[str]) -> str:
+        nonlocal count
+        count += 1
+        return m.group(1) + MASK
+    text = _SECRET.sub(secret, text)
+    for pat in (_PIN, *_ADDRESS):
+        text, n = pat.subn(MASK, text)
+        count += n
     before = text.count(MASK)
     text = _ACCOUNT.sub(_account_sub, text)
     count += text.count(MASK) - before

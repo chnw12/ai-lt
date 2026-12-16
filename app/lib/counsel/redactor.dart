@@ -1,4 +1,4 @@
-/// 서버로 보내기 전에 이름·연락처·계좌·주민번호·사건번호·이메일을 ■■■ 로 가린다.
+/// 서버로 보내기 전에 이름·연락처·계좌·주민번호·사건번호·이메일·인증번호·상품권 핀·상세 주소를 ■■■ 로 가린다.
 /// 서버 counsel/redact.py 와 같은 규칙. 원본은 기기 안에만 남는다.
 class Redactor {
   Redactor({List<String> knownNames = const []})
@@ -22,6 +22,15 @@ class Redactor {
   static const _notNames = {'고객', '선생', '사장', '정보', '이름', '성함', '연락', '주소', '계좌', '확인', '신청', '상대', '모름', '미상', '없음', '조사', '구속', '전화', '성명', '주장', '진술', '선고', '인적', '연락처', '전화번', '계좌번', '담당자', '상대방', '이번에', '지난번', '이모부', '고모부', '시어머', '시아버', '공무원', '피해자', '피고인', '피의자', '고소인', '신청인', '대리인', '이사장', '부사장', '경찰관', '수사관', '변호사', '선생님', '사장님', '주인님', '정보는', '주식회'};
   static const _josa = '은는을를의도로서게고며면데요지에';
   static final _account = RegExp(r'(?<!\d)\d[\d-]{8,20}\d(?!\d)');
+
+  // 인증번호·핀번호·비밀번호 값 (앞말은 남긴다), 상품권 핀, 상세 주소 (12/16, 서버 redact.py 와 같은 규칙)
+  static final _secret = RegExp(r'((?:인증\s?(?:번호|코드|문자)|OTP|otp|보안\s?코드|핀\s?번호|PIN|pin|비밀번호|CVC|CVV|cvc|cvv)(?:은|는|이|가)?\s*[:：]?\s*)(\d[\d-]{2,22}\d|\d{4,24})');
+  static final _pin = RegExp(r'(?<!\d)(?:\d{4}-\d{4}-\d{4}-\d{4,6}|\d{17,20})(?!\d)');
+  static final _address = <RegExp>[
+    RegExp(r'(?:[가-힣]{2,}(?:시|도|구|군)\s)+[가-힣0-9]{1,15}(?:대로|로|길)\s?\d{1,4}(?:-\d{1,3})?(?:\s?(?:\d{1,4}동|\d{1,4}층|\d{1,4}호))*'),
+    RegExp(r'[가-힣]{1,10}(?:동|읍|면|리)\s?\d{1,4}(?:-\d{1,4})?\s?번지(?:\s?\d{1,4}호)?'),
+    RegExp(r'(?<!\d)\d{1,4}동\s?\d{1,4}호(?!\d)'),
+  ];
 
   RedactResult redact(String text) {
     var out = text;
@@ -48,6 +57,16 @@ class Redactor {
         if (ordinary) return m.group(0)!;
         count++;
         return '${m.group(1)}$mask';
+      });
+    }
+    out = out.replaceAllMapped(_secret, (m) {
+      count++;
+      return '${m.group(1)}$mask';
+    });
+    for (final p in [_pin, ..._address]) {
+      out = out.replaceAllMapped(p, (m) {
+        count++;
+        return mask;
       });
     }
     out = out.replaceAllMapped(_account, (m) {
