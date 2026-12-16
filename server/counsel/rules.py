@@ -38,6 +38,22 @@ def strip_stop_payment(reply: str, todo: list[str]) -> tuple[str, list[str], boo
     return (" ".join(kept) if changed else reply), kept_todo, changed
 
 
+# ---- 민사 전용 유형(지인 차용)에는 형사재판 절차인 배상명령·탄원서를 권하지 않는다 ----
+CIVIL_ONLY_TYPES = {"acquaintance_loan"}
+_CRIMINAL_TRIAL = re.compile(r"배상명령|탄원서")
+_CRIMINAL_SAID = re.compile(r"고소|형사|기소|공소|검찰|경찰")
+
+
+def strip_criminal_trial_docs(reply: str, todo: list[str], said: str) -> tuple[str, list[str], bool]:
+    """사용자가 형사 절차(고소·기소 등)를 말하지 않았으면 배상명령·탄원서 문장·할 일을 뺀다."""
+    if _CRIMINAL_SAID.search(said):
+        return reply, todo, False
+    kept = [s for s in _sentences(reply) if not _CRIMINAL_TRIAL.search(s)]
+    kept_todo = [t for t in todo if not _CRIMINAL_TRIAL.search(t)]
+    changed = len(kept) != len(_sentences(reply)) or len(kept_todo) != len(todo)
+    return (" ".join(kept) if changed else reply), kept_todo, changed
+
+
 # ---- 불송치 이의신청 ----
 
 OBJECTION_ID_SUFFIX = ":형사소송법:제245조의7"

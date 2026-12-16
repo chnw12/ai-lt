@@ -95,10 +95,58 @@ def test_new_phishing_policy_text():
 
 def test_smishing_split_by_situation():
     t = " ".join(TYPES["smishing"].tips)
-    for w in ("링크만", "앱이 깔렸다면", "입력했다면", "돈이 빠져나갔다면"):
+    for w in ("문자만 받았다면", "링크를 눌렀다면", "악성 앱 설치가 의심되면", "개인정보를 입력했다면", "금융정보를 입력했다면", "돈이 빠져나갔다면"):
         assert w in t
 
 
 def test_invest_vs_ponzi_and_jeonse_objection_split():
     assert "유사수신" in " ".join(TYPES["invest"].tips) and "여럿" in " ".join(TYPES["ponzi"].tips)
     assert "전세사기피해자 결정" in " ".join(TYPES["jeonse"].tips) and "형사소송법" in " ".join(TYPES["jeonse"].tips)
+
+
+def test_law_name_is_current_with_old_aliases():
+    from counsel.law_source import LAW_ALIASES, TELECOM_LAW
+    assert TELECOM_LAW == "전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법"
+    for old in ("통신사기피해환급법", "전기통신금융사기 피해금 환급에 관한 특별법",
+                "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법"):
+        assert LAW_ALIASES[old] == TELECOM_LAW  # 약칭·구법 이름은 현행 이름으로 조회
+    for k in ("phishing", "account_takeover", "smishing"):
+        assert all(q.startswith(TELECOM_LAW) for q in TYPES[k].queries)
+    assert not any("옛" in q or "피해금 환급" in q for t in TYPES.values() for q in t.queries)
+
+
+def test_invest_does_not_apply_ponzi_law_blanket():
+    assert not any("유사수신" in q for q in TYPES["invest"].queries)
+    assert any("유사수신" in q for q in TYPES["ponzi"].queries)
+    t = " ".join(TYPES["invest"].tips)
+    assert "인가·등록 없이 불특정 다수" in t and "원금 보장" in t
+
+
+def test_acquaintance_loan_is_civil_and_deadline_is_debtors():
+    t = " ".join(TYPES["acquaintance_loan"].tips)
+    assert "상대(채무자)" in t and "내가 지킬 기한이 아니에요" in t
+    reply = "지급명령을 신청하세요. 배상명령 신청서도 내세요. 엄벌 탄원서를 쓰세요."
+    out, todo, changed = rules.strip_criminal_trial_docs(reply, ["배상명령 신청", "지급명령 신청"], "친구가 돈을 안 갚아요")
+    assert changed and "배상명령" not in out and "탄원서" not in out and todo == ["지급명령 신청"]
+    # 형사 고소를 말했으면 그대로 둔다
+    assert not rules.strip_criminal_trial_docs(reply, [], "경찰에 고소했고 재판 중이에요")[2]
+
+
+def test_pipeline_removes_restitution_for_civil_loan():
+    from counsel.pipeline import DraftOut
+    d = DraftOut(reply="지급명령을 신청해요. 배상명령 신청서를 내세요.", todo=["배상명령 신청", "차용증 정리", "지급명령 알아보기"],
+                 citations=[], deadlines=[], questions=[])
+    client, _ = make_client(d)
+    body = client.post("/counsel", json={"stage": "trial", "message": "친구가 빌린 돈을 안 갚아요", "fraud_type": "acquaintance_loan"}).json()
+    assert "배상명령" not in body["reply"] and not any("배상명령" in t for t in body["todo"])
+
+
+def test_secrets_never_reach_external_ai():
+    msg = ("상품권 핀번호 1234-5678-9012-3456 보냈고 인증번호: 771920, 비밀번호는 4455667, 주민번호 900101-1234567, "
+           "계좌 110-123-456789, 문화상품권 1234-5678-9012-123456")
+    client, llm = make_client(GOOD)
+    client.post("/counsel", json={"stage": "beforeReport", "message": msg, "case_summary": msg,
+                                  "history": [{"role": "user", "text": msg}], "fraud_type": "ticket"})
+    seen = " ".join(llm.seen)
+    for leak in ("9012", "771920", "4455667", "1234567", "456789", "123456"):
+        assert leak not in seen, leak

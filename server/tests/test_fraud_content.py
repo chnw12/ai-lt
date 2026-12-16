@@ -25,7 +25,7 @@ def test_every_type_has_tips_help_hint_and_no_lawyer_dodge():
     assert len(REAL) == 15
     for k in REAL:
         t = TYPES[k]
-        assert 2 <= len(t.tips) <= 4 and t.help and t.hint, k
+        assert 2 <= len(t.tips) <= (6 if k == "smishing" else 4) and t.help and t.hint, k
         assert "변호사와 상담" not in " ".join(TYPES[k].tips), k  # 절차를 직접 안내한다
 
 

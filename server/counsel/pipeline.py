@@ -266,6 +266,8 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     elif ftype == "other" and early and "지급정지" in draft.reply + " ".join(draft.todo):
         draft.reply, draft.todo, _ = rules.strip_stop_payment(draft.reply, draft.todo)
         draft.questions = [rules.TYPE_QUESTION, *draft.questions]
+    if ftype in rules.CIVIL_ONLY_TYPES:  # 민사 유형에는 배상명령·탄원서(형사재판)를 권하지 않는다
+        draft.reply, draft.todo, _ = rules.strip_criminal_trial_docs(draft.reply, draft.todo, f"{said} {summary_in}")
     objection = rules.is_objection_case(req.event or "", stage, f"{message} {summary_in}")
     obj_lines, obj_value, obj_art = rules.objection_facts(auth_list) if objection else ([], None, None)
     if objection:
