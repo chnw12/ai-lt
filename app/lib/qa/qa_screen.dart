@@ -259,7 +259,7 @@ class _QaScreenState extends State<QaScreen> {
               padding: const EdgeInsets.only(top: 6),
               child: VerificationBox(a.verification, onRetry: _busy ? null : () => _retryLaw(t))),
         // 고칠 문장이 있을 때만 검토 글을 편다 ("문제 없음" 문구는 위 상태 칸이 대신한다)
-        if (a?.review?.status == 'flagged')
+        if (a?.review?.status == 'flagged' || a?.review?.status == 'skipped')
           Padding(padding: const EdgeInsets.only(top: 6), child: ReviewBox(a!.review!)),
         if (a != null)
           Padding(

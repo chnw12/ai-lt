@@ -323,8 +323,9 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     rv = await review.run_review(
         reviewer,
         message,
-        review.split_sentences(checked.reply, checked.todo),
+        review.split_sentences(checked.reply, checked.todo, limit=False),
         review.pick_articles(auth_list, [c.id for c in checked.citations]),
+        cited_ids=tuple(c.id for c in checked.citations),
     )
     v = verify.verify(len(queries), len(auth_list), len(failed) + len(not_found),
                       len(checked.citations), checked.removed, rv)

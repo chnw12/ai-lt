@@ -317,10 +317,10 @@ class _MissingKey:
 _SPLIT = re.compile(r"(?<=[.!?。])\s+|\n+")
 
 
-def split_sentences(reply: str, todo: list[str] | None = None) -> list[str]:
+def split_sentences(reply: str, todo: list[str] | None = None, *, limit: bool = True) -> list[str]:
     out = [s.strip() for s in _SPLIT.split(reply) if s and s.strip()]
     out += [t.strip() for t in (todo or []) if t.strip()]
-    return out[:MAX_SENTENCES]
+    return out[:MAX_SENTENCES] if limit else out
 
 
 def _excerpt(text: str, sentences: list[str], limit: int) -> str:
@@ -341,7 +341,7 @@ def _excerpt(text: str, sentences: list[str], limit: int) -> str:
 def pick_articles(auths: list[Authority], cited_ids: list[str]) -> list[Authority]:
     """인용된 조문 먼저, 나머지는 남는 자리만큼"""
     by = {a.id: a for a in auths}
-    first = [by[i] for i in cited_ids if i in by]
+    first = [by[i] for i in dict.fromkeys(cited_ids) if i in by]
     rest = [a for a in auths if a.id not in cited_ids]
     return (first + rest)[:MAX_ARTICLES]
 
@@ -358,16 +358,23 @@ def _review_input(question: str, sentences: list[str], auths: list[Authority]) -
     return f"사용자 질문: {redact(question)[0][:200]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"
 
 
-_NOT_CLAIM = re.compile(r"(일정|기록|날짜|대화 내용).*(확인|정리|보관)|기다리|군요$|셨죠$")
+# 생략은 전체 문장이 단순 안내일 때만 허용한다. 모호한 문장은 검토한다.
+_ROUTINE = re.compile(
+    r"안녕하세요|감사합니다|많이 놀라셨겠어요|통지서를 받으셨군요|"
+    r"(?:추가 )?(?:증거|자료|대화 내용|이체 내역|송금 내역)(?:를|을)? "
+    r"(?:정리하기|보관하기|저장하기|캡처하기)|"
+    r"통지서의 불송치 이유 확인하기|이의신청서를 낼 곳 확인하기"
+)
+_PRIORITY = re.compile(
+    r"\d|기한|기간|까지|이내|시효|기일|송달|통지|제출|신청|고소|신고|정지|환급|"
+    r"민사|형사|피해구제|항고|불송치|기소|배상|법원|경찰|검찰|공소청|불가|반드시|의무"
+)
 _LATIN_WORD = re.compile(r"[A-Za-z]{4,}")
 
 
 def is_legal_claim(sentence: str) -> bool:
-    """법적 주장이 아닌 문장(일정 확인·기록 정리 같은 할 일, 공감·기다리라는 말)은 교차검토에서 뺀다."""
     t = sentence.strip().rstrip(".! ")
-    if t.endswith("기"):  # "…확인하기", "…정리해두기" 같은 할 일 한 줄
-        return False
-    return not _NOT_CLAIM.search(t)
+    return bool(t) and not _ROUTINE.fullmatch(t)
 
 
 def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
@@ -382,18 +389,25 @@ def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
 
 def mark_incomplete(r: ReviewResult) -> ReviewResult:
     """답에서 글을 뺐으면 남은 글만 본 "통과"를 통과로 보이지 않는다."""
-    if r.status != "passed":
+    if r.status not in ("passed", "partial", "skipped"):
         return r
     return ReviewResult(status="pending", reviewer=r.reviewer, reason="외국어가 섞여 뺀 글이 있어 전체를 확인하지 못했어요")
 
 
-async def run_review(reviewer, question: str, sentences: list[str], auths: list[Authority]) -> ReviewResult:
+async def run_review(reviewer, question: str, sentences: list[str], auths: list[Authority], *,
+                     cited_ids: tuple[str, ...] = ()) -> ReviewResult:
     """검토 AI 를 부르고, 받은 지적을 서버가 다시 대조한다. 절대 예외를 밖으로 던지지 않는다."""
     if isinstance(reviewer, NoReviewer) or reviewer is None:
         return ReviewResult(status="off")
-    sentences = [x for x in sentences if is_legal_claim(x)]
+    sentences = list(dict.fromkeys(x.strip() for x in sentences if is_legal_claim(x)))
     if not sentences:
-        return ReviewResult(status="passed", reviewer=reviewer.name)
+        return ReviewResult(status="skipped", reason="검토할 법률 문장이 없어요")
+    omitted = len(sentences) > MAX_SENTENCES or bool(set(cited_ids) - {a.id for a in auths})
+    if len(sentences) > MAX_SENTENCES:
+        sentences.sort(key=lambda x: not _PRIORITY.search(x))
+        sentences = sentences[:MAX_SENTENCES]
+    if any(len(redact(x)[0]) > 220 for x in sentences):
+        omitted = True
     if not auths:  # 대조할 조문이 없으면 "문제 없음"이라고 할 수 없다
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="법제처에서 대조할 조문을 찾지 못해 검토하지 않았어요")
@@ -434,12 +448,16 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
     if not notes:
         if out.issues:  # 지적은 왔는데 어느 문장인지 알 수 없으면 "통과"로 하지 않는다
             return ReviewResult(status="pending", reviewer=reviewer.name, reason="검토 AI 응답 모양이 맞지 않았어요")
+        if omitted:
+            return ReviewResult(status="partial", reviewer=reviewer.name, reason="일부 문장 또는 인용 조문만 검토했어요")
         return ReviewResult(status="passed", reviewer=reviewer.name)
     return ReviewResult(status="flagged", reviewer=reviewer.name, notes=notes)
 
 
 def step_text(r: ReviewResult) -> tuple[str, str]:
     """상담 '어떻게 만들었나' 줄에 넣을 말"""
+    if r.status in ("partial", "skipped"):
+        return r.reason, "skipped"
     if r.status == "passed":
         return f"다른 AI({r.reviewer})가 조문과 대조, 문제 없음", "done"
     if r.status == "flagged":

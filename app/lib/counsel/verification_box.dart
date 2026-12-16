@@ -19,7 +19,10 @@ class Verification {
           j['citation'] as String? ?? 'none', j['review'] as String? ?? 'none', j['overall'] as String? ?? 'none',
           failedQueries: [...?(j['failed_queries'] as List?)?.cast<String>()], note: j['note'] as String? ?? '');
     }
-    final review = switch (reviewStatus) { 'passed' => 'done', 'flagged' => 'partial', 'pending' => 'held', _ => 'none' };
+    if (reviewStatus == 'skipped' && citations == 0) {
+      return const Verification('none', 0, 'none', 'none', 'none');
+    }
+    final review = switch (reviewStatus) { 'passed' => 'done', 'flagged' || 'partial' => 'partial', 'pending' => 'held', _ => 'none' };
     final has = citations > 0;
     return Verification(has ? 'done' : 'failed', citations, has ? 'done' : 'failed', review,
         !has ? 'held' : (review == 'done' || review == 'none' ? 'done' : 'partial'));
@@ -45,7 +48,7 @@ class Verification {
         },
         switch (review) {
           'done' => ('✓', '추가 AI 검토 완료'),
-          'partial' => ('⚠', '추가 AI 검토: 확인할 문장 있음'),
+          'partial' => ('⚠', '추가 AI 검토: 일부 확인 또는 확인 필요'),
           'held' => ('－', '추가 AI 검토 보류'),
           _ => ('－', '추가 AI 검토 해당 없음'),
         },

@@ -13,7 +13,7 @@ from .schemas import ReviewResult, Verification
 def verify(asked: int, found: int, missing: int, citations: int, removed: int, rv: ReviewResult | None) -> Verification:
     """asked: 찾으려 한 조문 수, found: 원문을 받은 수, missing: 조회 실패나 없음"""
     status = rv.status if rv else "off"
-    review = {"passed": "done", "flagged": "partial", "pending": "held"}.get(status, "none")
+    review = {"passed": "done", "flagged": "partial", "partial": "partial", "pending": "held"}.get(status, "none")
     if asked == 0:  # 법령 근거가 필요 없는 안내
         return Verification(review=review)
     law = "failed" if found == 0 else ("partial" if missing else "done")

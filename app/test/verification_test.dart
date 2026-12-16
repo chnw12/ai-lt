@@ -14,6 +14,15 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   String text(Verification v) => v.lines.map((l) => '${l.$1} ${l.$2}').join('\n');
 
+  test('안내 생략과 검토 범위 초과는 추가 AI 검토 완료가 아니다', () {
+    final skipped = Verification.from(null, citations: 0, reviewStatus: 'skipped');
+    expect(skipped.overall, 'none');
+    expect(text(skipped), isNot(contains('추가 AI 검토 완료')));
+    final partial = Verification.from(null, citations: 1, reviewStatus: 'partial');
+    expect(partial.overall, 'partial');
+    expect(partial.review, 'partial');
+  });
+
   test('정상·일부·전체 실패·해당 없음', () {
     expect(text(const Verification('done', 2, 'done', 'done', 'done')), contains('✓ 법령 원문 확인 2건'));
     expect(text(const Verification('partial', 1, 'done', 'done', 'partial')), contains('확인되지 않은 내용'));

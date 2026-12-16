@@ -79,7 +79,7 @@ class ReviewNote(BaseModel):
 
 
 class ReviewResult(BaseModel):
-    status: Literal["passed", "flagged", "pending", "off"]
+    status: Literal["passed", "flagged", "pending", "off", "skipped", "partial"]
     reviewer: str = ""  # 예: "groq qwen/qwen3.8-27b"
     notes: list[ReviewNote] = Field(default_factory=list)
     reason: str = ""  # pending 일 때 이유 (사람이 읽는 말)

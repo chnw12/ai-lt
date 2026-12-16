@@ -15,7 +15,7 @@ class ReviewNote {
 
 class ReviewInfo {
   ReviewInfo(this.status, this.reviewer, this.notes, this.reason);
-  final String status; // passed | flagged | pending | off
+  final String status; // passed | flagged | pending | skipped | partial | off
   final String reviewer;
   final List<ReviewNote> notes;
   final String reason;
@@ -50,6 +50,9 @@ class ReviewBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = review;
+    if (r.status == 'skipped') {
+      return Text('추가 AI 검토 생략 · ${r.reason}', style: const TextStyle(fontSize: 12, color: Px.sub));
+    }
     if (r.status == 'passed') {
       return Text('✓ 교차검토: 다른 AI가 조문과 대조했고, 고칠 문장이 없었어요.',
           style: const TextStyle(fontSize: 12, color: Px.green, height: 1.5));

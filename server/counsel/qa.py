@@ -119,9 +119,31 @@ log = logging.getLogger("counsel.qa")
 
 
 async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
+    # 전체 질문이 일치할 때만 사용한다. 법률 질문이 덧붙으면 일반 경로로 처리한다.
+    short = req.question.strip().rstrip("!?.~。 ")
+    if short in ("안녕", "안녕하세요", "반갑습니다", "감사합니다", "고맙습니다", "고마워", "고마워요"):
+        greeting = short in ("안녕", "안녕하세요", "반갑습니다")
+        return AskResponse(
+            answer="안녕하세요. 사기 피해 절차에 대해 물어보세요." if greeting else "도움이 필요하면 언제든 물어보세요.",
+            citations=[], suggestions=[], scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="기본 인사 안내"),
+        )
+    if short in ("증거는 어디서 등록해", "증거는 어디서 등록해요", "증거 보관함 어디 있어요", "증거 보관함 위치"):
+        return AskResponse(
+            answer="하단 ‘내 사건’에서 해당 사건의 기록을 열고 ‘증거 보관함’ → ‘증거 넣기’를 누르세요.",
+            citations=[], suggestions=[], scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="앱 사용법 안내"),
+        )
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
-    plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
+    # 맥락 없는 단순 정의 질문은 이미 아래 topic_queries에 조회 조문이 정해져 있다.
+    # 답변 생성, 원문 대조, 교차검토는 그대로 수행한다.
+    if not hist and not req.stage and re.fullmatch(
+        r"(?:배상명령|불송치|불기소|이의신청|지급정지)(?:이|은|의)?\s*(?:뭐예요|뭔가요|무엇인가요|뜻|의미)", short
+    ) and topic_queries(q):
+        plan = PlanOut(scope="general", search_queries=[])
+    else:
+        plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
     scope = plan.scope if plan.scope in ("general", "my_case", "off_topic") else "general"
     if scope == "off_topic":
         return AskResponse(answer=OFF_TOPIC, citations=[], suggestions=["고소는 어떻게 하나요?", "배상명령이 뭐예요?"],
@@ -185,8 +207,9 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         checked.citations += citation_check.match_from_source(" ".join(obj_lines), [obj_art], 1)
     if not checked.citations:
         checked.citations = citation_check.match_from_source(checked.reply, auth_list)
-    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
-                                 review.pick_articles(auth_list, [c.id for c in checked.citations]))
+    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply, limit=False),
+                                 review.pick_articles(auth_list, [c.id for c in checked.citations]),
+                                 cited_ids=tuple(c.id for c in checked.citations))
     needs_law = bool(asked) or bool(topic_searches(q))
     v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
                       len(checked.citations), checked.removed, rv)
