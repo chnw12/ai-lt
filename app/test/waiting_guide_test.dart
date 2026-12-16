@@ -92,11 +92,33 @@ void main() {
     expect(find.text('가상 AI 답변이에요.'), findsOneWidget);
   });
 
-  testWidgets('AI 시간 초과: 안내 문구, 다시 시도, 기본 안내가 함께 남는다', (t) async {
-    await _send(t, () async => _json({'detail': 'AI 답변이 시간 안에 오지 않았어요.'}, 504));
-    await t.pumpAndSettle();
-    expect(find.text('AI 답변이 시간 안에 오지 않았어요.'), findsOneWidget);
-    expect(find.text('다시 시도'), findsOneWidget);
-    expect(find.byType(BasicGuide, skipOffstage: false), findsOneWidget);
+  for (final (status, wait) in [(504, 10), (503, 30), (429, 60)]) {
+    testWidgets('AI 실패($status): 기본 안내와 재시도 버튼, $wait초 뒤에 눌린다', (t) async {
+      var calls = 0;
+      await _send(t, () async {
+        calls++;
+        return calls == 1 ? _json({'detail': '가상 실패 안내'}, status) : _json(_answer, 200);
+      });
+      await t.pumpAndSettle();
+      expect(find.text('가상 실패 안내'), findsOneWidget);
+      expect(find.byType(BasicGuide, skipOffstage: false), findsOneWidget);
+      expect(find.text('다시 시도 ($wait초 뒤)'), findsOneWidget);
+      await t.tap(find.text('다시 시도 ($wait초 뒤)'), warnIfMissed: false);
+      await t.pump();
+      expect(calls, 1); // 기다리는 동안은 눌러도 보내지 않는다
+      for (var i = 0; i < wait; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await t.tap(find.text('다시 시도'));
+      await t.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.text('가상 AI 답변이에요.'), findsOneWidget);
+    });
+  }
+
+  test('재시도 간격: 연결 실패 10초, 503 30초, 429 60초', () {
+    expect(retryWaitSeconds(null), 10);
+    expect(retryWaitSeconds(503), 30);
+    expect(retryWaitSeconds(429), 60);
   });
 }

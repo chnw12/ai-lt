@@ -111,7 +111,7 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
 
 LOOKUP_BUDGET_SEC = 15.0  # 법령 조회 전체(재시도 대기 포함)에 쓰는 시간
 # 상담 전체 마감이 있을 때의 시간 배분: 뒤 단계 몫을 남겨 둔다
-DRAFT_RESERVE_SEC = 10.0  # 접수가 쓰고 남겨야 하는 시간
+DRAFT_RESERVE_SEC = 15.0  # 접수가 쓰고 남겨야 하는 시간
 LOOKUP_RESERVE_SEC = 8.0  # 법령 조회가 쓰고 남겨야 하는 시간
 MIN_REVIEW_SEC = 2.0
 

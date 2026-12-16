@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,10 @@ import 'redactor.dart';
 import 'review_box.dart';
 import 'verification_box.dart';
 import 'waiting_guide.dart';
+
+/// 실패 뒤 '다시 시도'를 누를 수 있을 때까지의 초. 연달아 눌러 AI 한도를 더 쓰지 않게.
+/// 과부하(503)는 조금 더, 사용량 한도(429)는 더 길게 기다린다.
+int retryWaitSeconds(int? statusCode) => switch (statusCode) { 429 => 60, 503 => 30, _ => 10 };
 
 /// 1:1 상담 화면 (목업 V1-Counsel).
 /// 보는 방식만 두 가지: 도트 상담실 / 글로만 보기. 바꿔도 입력한 내용은 그대로.
@@ -87,6 +93,17 @@ class _CounselScreenState extends State<CounselScreen> {
   CounselAnswer? _ready; // 기본 안내를 읽는 중에 도착한 답. '답변 보기'를 누를 때 보여 준다
   bool _guideTouched = false;
   final _waited = Stopwatch();
+  int _retryIn = 0; // 다시 시도까지 남은 초
+  Timer? _retryTimer;
+
+  void _startRetryWait(int seconds) {
+    _retryTimer?.cancel();
+    _retryIn = seconds;
+    _retryTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _retryIn <= 1) t.cancel();
+      if (mounted) setState(() => _retryIn = _retryIn > 0 ? _retryIn - 1 : 0);
+    });
+  }
   final List<String> _typed = []; // 내가 직접 적은 말 (서류 초안 재료, 기기 안에만)
   bool _answeredNotice = false; // 마지막 답변이 통지서 기준이었는지
   String _sentText = ''; // 마지막으로 확인을 맡긴 (가린) 글. 유형 바꿔 다시 확인할 때 쓴다
@@ -121,6 +138,7 @@ class _CounselScreenState extends State<CounselScreen> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -281,6 +299,7 @@ class _CounselScreenState extends State<CounselScreen> {
       setState(() {
         _error = e.message;
         _step = _Step.confirm;
+        _startRetryWait(retryWaitSeconds(e.statusCode));
       });
     }
   }
@@ -808,7 +827,9 @@ class _CounselScreenState extends State<CounselScreen> {
                 style: TextStyle(fontSize: 14, color: AppColors.textBody)),
           ]),
         )),
-        _gap(PrimaryButton(label: '다시 시도', onPressed: _sendForCheck)),
+        _gap(PrimaryButton(
+            label: _retryIn > 0 ? '다시 시도 ($_retryIn초 뒤)' : '다시 시도',
+            onPressed: _retryIn > 0 ? null : _sendForCheck)),
         _gap(SecondaryButton(
             label: '이전 화면으로',
             onPressed: () => setState(() {

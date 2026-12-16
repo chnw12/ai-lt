@@ -116,6 +116,9 @@ void main() {
         await t.pumpAndSettle();
         // 첫 요청은 오류 → 오류 화면에서 입력이 남아 있다가, 다시 시도하면 답변
         expect(find.text('적은 내용은 그대로 남아 있어요.'), findsOneWidget);
+        for (var i = 0; i < 60; i++) { // 재시도 간격이 지난 뒤
+          await t.pump(const Duration(seconds: 1));
+        }
         await _tap(t, find.text('다시 시도'));
         await t.pumpAndSettle();
         await t.drag(find.byType(Scrollable).first, const Offset(0, 4000));

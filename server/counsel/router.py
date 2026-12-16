@@ -16,7 +16,7 @@ from .schemas import CounselRequest, CounselResponse
 router = APIRouter(tags=["counsel"])
 
 # 상담 1건 전체(접수·법령·대응안·교차검토)에 쓰는 최대 시간
-COUNSEL_DEADLINE = llm_mod._env_seconds("COUNSEL_DEADLINE", 30.0)
+COUNSEL_DEADLINE = llm_mod._env_seconds("COUNSEL_DEADLINE", 45.0)
 TIMEOUT_DETAIL = "AI 답변이 시간 안에 오지 않았어요. 아래 기본 안내를 먼저 보고, 잠시 뒤 다시 시도해 주세요."
 
 

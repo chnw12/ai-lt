@@ -195,8 +195,9 @@ class CounselAnswer {
 }
 
 class CounselApiException implements Exception {
-  CounselApiException(this.message);
+  CounselApiException(this.message, {this.statusCode});
   final String message;
+  final int? statusCode; // 서버가 답한 상태 코드 (연결 실패·시간 초과면 null)
   @override
   String toString() => message;
 }
@@ -218,8 +219,8 @@ class CounselApi {
             headers: {'Content-Type': 'application/json; charset=utf-8'},
             body: jsonEncode(req.toJson()),
           )
-          // 서버가 30초 안에 답하거나 안내를 돌려준다. 그보다 조금 더 기다린다.
-          .timeout(const Duration(seconds: 45));
+          // 서버가 45초 안에 답하거나 안내를 돌려준다. 그보다 조금 더 기다린다.
+          .timeout(const Duration(seconds: 60));
     } on TimeoutException {
       throw CounselApiException('AI 답변이 시간 안에 오지 않았어요. 아래 기본 안내를 먼저 보고, 잠시 뒤 다시 시도해 주세요.');
     } catch (_) {
@@ -232,7 +233,7 @@ class CounselApi {
         final d = jsonDecode(body)['detail'];
         if (d is String) msg = d;
       } catch (_) {}
-      throw CounselApiException(msg);
+      throw CounselApiException(msg, statusCode: res.statusCode);
     }
     return CounselAnswer.fromJson(jsonDecode(body) as Map<String, dynamic>);
   }

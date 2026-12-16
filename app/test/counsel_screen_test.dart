@@ -205,6 +205,10 @@ void main() {
 
     expect(find.textContaining('AI 사용량이 잠시 꽉 찼어요'), findsOneWidget);
     expect(find.text('적은 내용은 그대로 남아 있어요.'), findsOneWidget);
+    // 503 이라 30초 뒤에 다시 누를 수 있다
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
     await tester.tap(find.text('다시 시도'));
     await tester.pumpAndSettle();
     expect(find.text('1. 통지서 이유 확인하기'), findsOneWidget);

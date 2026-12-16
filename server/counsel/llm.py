@@ -45,7 +45,7 @@ def _env_seconds(name: str, default: float) -> float:
     return v if v > 0 else default
 
 
-ATTEMPT_TIMEOUT = _env_seconds("GEMINI_ATTEMPT_TIMEOUT", 10.0)  # 한 번 부르는 데 기다리는 최대 시간
+ATTEMPT_TIMEOUT = _env_seconds("GEMINI_ATTEMPT_TIMEOUT", 15.0)  # 한 번 부르는 데 기다리는 최대 시간
 MIN_ATTEMPT = 3.0  # 남은 시간이 이보다 짧으면 새로 시도하지 않는다
 
 # 요청 하나(상담 1건)의 마감 시각(time.monotonic). 없으면 시도별 제한만 적용한다.
