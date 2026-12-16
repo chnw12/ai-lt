@@ -199,5 +199,6 @@ def decide_docs(ftype: str | None, stage: str, notice: str, procedure: str | Non
         return DocDecision(HOLD, [], HOLD_NOTE, procedure, blocked)
     kept = [k for k in kinds if k not in blocked]
     if not kept:
-        return DocDecision(UNAVAILABLE, [], why or CIVIL_NOTE, procedure, blocked)
+        # 민사만 진행 중이면 배상명령 이야기 대신 민사 안내를 보여준다
+        return DocDecision(UNAVAILABLE, [], CIVIL_NOTE if procedure == "civil" else (why or CIVIL_NOTE), procedure, blocked)
     return DocDecision(RECOMMEND, kept, why if why and "restitution" in kinds else "", procedure, blocked)

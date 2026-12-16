@@ -111,7 +111,7 @@ def enforce(reply: str, todo: list[str], deadlines: list[Deadline], tips: list[s
             kept_deadlines.append(d)
 
     # 상태에 따라 꼭 있어야 하는 안내
-    if why:
+    if why and procedure != "civil":  # 민사만 진행 중인 사건에는 배상명령 이야기를 먼저 꺼내지 않는다
         notes.append(why)
         if civil == cs.UNCLEAR:
             questions = [cs.SAME_DAMAGE_QUESTION, *[q for q in questions if q != cs.SAME_DAMAGE_QUESTION]]

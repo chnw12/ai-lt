@@ -222,3 +222,10 @@ def test_done_without_full_evidence_is_held(kw):
     v = Verification(overall="done", review="done", **kw)
     run("안내예요.", ["증거 모으기"], v=v)
     assert v.overall == "held"
+
+
+def test_civil_only_shows_civil_note_not_restitution_note():
+    d = counsel({"stage": "trial", "fraud_type": "acquaintance_loan", "message": "민사재판 진행 중이에요. 형사 고소는 하지 않았어요"},
+                OBJ_DRAFT.model_copy(deep=True), (OBJ,))
+    assert d["doc"]["state"] == "unavailable" and d["doc"]["note"] == cs.CIVIL_NOTE
+    assert cs.RESTITUTION_SAME not in d["reply"] and cs.RESTITUTION_UNCLEAR not in d["reply"]
