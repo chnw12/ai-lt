@@ -29,6 +29,7 @@ import 'counsel_api.dart';
 import 'redactor.dart';
 import 'review_box.dart';
 import 'verification_box.dart';
+import 'waiting_guide.dart';
 
 /// 1:1 상담 화면 (목업 V1-Counsel).
 /// 보는 방식만 두 가지: 도트 상담실 / 글로만 보기. 바꿔도 입력한 내용은 그대로.
@@ -83,6 +84,9 @@ class _CounselScreenState extends State<CounselScreen> {
   CounselAnswer? _answer;
   String? _error;
   int _nod = 0; // 내가 말할 때마다 +1 → 상담사가 끄덕임
+  CounselAnswer? _ready; // 기본 안내를 읽는 중에 도착한 답. '답변 보기'를 누를 때 보여 준다
+  bool _guideTouched = false;
+  final _waited = Stopwatch();
   final List<String> _typed = []; // 내가 직접 적은 말 (서류 초안 재료, 기기 안에만)
   bool _answeredNotice = false; // 마지막 답변이 통지서 기준이었는지
   String _sentText = ''; // 마지막으로 확인을 맡긴 (가린) 글. 유형 바꿔 다시 확인할 때 쓴다
@@ -253,26 +257,25 @@ class _CounselScreenState extends State<CounselScreen> {
     setState(() {
       _step = _Step.working;
       _error = null;
+      _ready = null;
+      _guideTouched = false;
+    });
+    _waited
+      ..reset()
+      ..start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.jumpTo(0);
     });
     try {
       final ans = await _api.ask(await _buildRequest(masked));
       if (!mounted) return;
-      setState(() {
-        _answer = ans;
-        _answeredNotice = _notice;
-        _sentText = masked;
-        _answerOffset = 0;
-        _step = _Step.answer;
-        _pending = '';
-        _notice = false;
-      });
-      // 상담실 그림 아래 대화창이 작으니, 맨 아래가 아니라 답변 맨 위("지금 위치")부터 보이게
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _answerKey.currentContext;
-        if (c != null && c.mounted) {
-          Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250));
-        }
-      });
+      _sentText = masked;
+      // 기본 안내를 만졌거나 한동안 떠 있었으면 읽는 중일 수 있다. 화면을 바꾸지 않고 버튼만 띄운다
+      if (_guideTouched || _waited.elapsed > const Duration(seconds: 4)) {
+        setState(() => _ready = ans);
+      } else {
+        _showAnswer(ans);
+      }
     } on CounselApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -280,6 +283,25 @@ class _CounselScreenState extends State<CounselScreen> {
         _step = _Step.confirm;
       });
     }
+  }
+
+  void _showAnswer(CounselAnswer ans) {
+    setState(() {
+      _ready = null;
+      _answer = ans;
+      _answeredNotice = _notice;
+      _answerOffset = 0;
+      _step = _Step.answer;
+      _pending = '';
+      _notice = false;
+    });
+    // 상담실 그림 아래 대화창이 작으니, 맨 아래가 아니라 답변 맨 위("지금 위치")부터 보이게
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _answerKey.currentContext;
+      if (c != null && c.mounted) {
+        Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250));
+      }
+    });
   }
 
   void _restart() => setState(() {
@@ -303,7 +325,8 @@ class _CounselScreenState extends State<CounselScreen> {
       case _Step.start:
         Navigator.of(context).maybePop();
       case _Step.working:
-        break; // 확인 맡기는 중에는 그대로
+        final r = _ready; // 확인 맡기는 중에는 그대로. 답이 와 있으면 그 답으로
+        if (r != null) _showAnswer(r);
       case _Step.confirm:
         setState(() {
           _input.text = _pending;
@@ -505,7 +528,16 @@ class _CounselScreenState extends State<CounselScreen> {
           child: LayoutBuilder(builder: (context, c) => Column(children: [
                 if (c.maxHeight >= 420)
                   MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: _topBar()),
-                Expanded(child: _body()),
+                Expanded(
+                    child: _step == _Step.working
+                        ? Listener(onPointerDown: (_) => _guideTouched = true, child: _body())
+                        : _body()),
+                if (_step == _Step.working && _ready != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                    child: PrimaryButton(
+                        label: 'AI 답변이 준비됐어요 · 답변 보기', arrow: true, onPressed: () => _showAnswer(_ready!)),
+                  ),
                 if (_showInput) _inputBar(),
                 if (_step == _Step.start && c.maxHeight >= 420)
                   AppBottomNav(current: AppTab.counsel, onTap: (t) => goTab(context, AppTab.counsel, t)),
@@ -785,13 +817,14 @@ class _CounselScreenState extends State<CounselScreen> {
                   _error = null;
                   _step = _Step.story;
                 }))),
+        BasicGuide(stage: _stage, fraudType: _fraudType),
       ];
 
   // 10: AI 분석 중 — 앱은 서버의 실제 진행 단계를 알 수 없어서 단계별 완료 표시 없이 로딩만 보여준다
   List<Widget> _workingView() => [
         _banner(110),
-        const Text('잠깐만요, 확인을 맡겼어요',
-            style: TextStyle(
+        Text(_ready == null ? '잠깐만요, 확인을 맡겼어요' : 'AI 답변이 준비됐어요',
+            style: const TextStyle(
                 fontSize: 23, fontWeight: FontWeight.w700, height: 1.35, color: AppColors.textPrimary)),
         const SizedBox(height: 14),
         InformationCard(
@@ -809,6 +842,8 @@ class _CounselScreenState extends State<CounselScreen> {
                 style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.5)),
           ]),
         ),
+        const SizedBox(height: 12),
+        BasicGuide(stage: _stage, fraudType: _fraudType),
       ];
 
   /// 추천 가능 → 초안 만들기, 추천 보류 → 진행 절차 확인하기, 추천 불가 → 사유 안내

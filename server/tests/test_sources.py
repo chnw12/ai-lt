@@ -101,9 +101,9 @@ def test_gemini_retries_then_busy(monkeypatch):
         raise errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
 
     monkeypatch.setattr(g._client.aio.models, "generate_content", fake)
-    with pytest.raises(llm_mod.LLMBusy):
+    with pytest.raises(llm_mod.LLMRateLimited):  # 429 는 대체 모델로 한 번만 넘어가고 끝
         asyncio.run(g.ask("s", "u", IntakeOut))
-    assert len(calls) == 3
+    assert len(calls) == 2
 
 
 def test_gemini_bad_request_is_not_retried(monkeypatch):

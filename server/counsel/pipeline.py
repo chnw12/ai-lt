@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from . import case_state, citation_check, consistency, fraud_types, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource, normalize_query
+from . import llm as llm_time
 from .llm import StructuredLLM
 from .redact import redact
 from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse, Deadline, DocAdvice
@@ -109,9 +110,53 @@ DRAFT_SYSTEM = """너는 사기 피해자 절차 안내 앱의 '대응안 작성
 
 
 LOOKUP_BUDGET_SEC = 15.0  # 법령 조회 전체(재시도 대기 포함)에 쓰는 시간
+# 상담 전체 마감이 있을 때의 시간 배분: 뒤 단계 몫을 남겨 둔다
+DRAFT_RESERVE_SEC = 10.0  # 접수가 쓰고 남겨야 하는 시간
+LOOKUP_RESERVE_SEC = 8.0  # 법령 조회가 쓰고 남겨야 하는 시간
+MIN_REVIEW_SEC = 2.0
 
 
-async def lookup(laws: LawSource, queries: list[str], limit: int) -> tuple[dict[str, Authority], list[str]]:
+class _Prefetched:
+    """AI 없이 정해지는 조문을 접수와 동시에 받아 둔다. 같은 검색어는 한 번만 조회한다."""
+
+    def __init__(self, laws: LawSource, queries: list[str], limit: int) -> None:
+        self._laws = laws
+        self._tasks = {q: asyncio.create_task(laws.search(q, limit=limit)) for q in queries}
+
+    async def search(self, query: str, limit: int = 3) -> list[Authority]:
+        task = self._tasks.get(query)
+        if task is not None:
+            return await task
+        return await self._laws.search(query, limit=limit)
+
+    async def close(self) -> None:
+        for t in self._tasks.values():
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+
+
+def _clean_queries(raw: list[str]) -> list[str]:
+    out: list[str] = []
+    for q in raw:
+        q = redact(q)[0].strip()
+        q = normalize_query(RENAMED.get(q, q))
+        if q and "■" not in q and q not in out:
+            out.append(q)
+    return out
+
+
+def predetermined_queries(req: CounselRequest) -> list[str]:
+    """요청만 보고 정해지는 조문: 단계 기본 + (통지를 받은 글이면) 통지 조문 + (유형을 골랐으면) 유형 조문."""
+    texts = [req.case_summary, *(h.text for h in req.history[-6:] if h.role == "user"), req.message]
+    notice = case_state.notice_status(texts, req.event, req.stage)
+    qs = BASE_QUERIES[req.stage] + (NOTICE_QUERIES if notice == case_state.RECEIVED else [])
+    if req.fraud_type and req.stage in ("beforeReport", "police"):
+        qs += fraud_types.TYPE_QUERIES.get(fraud_types.normalize(req.fraud_type), [])
+    return _clean_queries(qs)[:7]
+
+
+async def lookup(laws, queries: list[str], limit: int) -> tuple[dict[str, Authority], list[str]]:
     """조문을 동시에 조회한다 → (받은 조문(검색어 순서), 조회에 실패한 검색어).
 
     하나가 실패하거나 늦어도 다른 것은 그대로 받는다. 전체 제한이 되면 받은 것만 쓰고 남은 조회는 취소한다.
@@ -119,7 +164,9 @@ async def lookup(laws: LawSource, queries: list[str], limit: int) -> tuple[dict[
     tasks = {q: asyncio.create_task(laws.search(q, limit=limit)) for q in dict.fromkeys(queries)}
     try:
         if tasks:
-            await asyncio.wait(tasks.values(), timeout=LOOKUP_BUDGET_SEC)
+            left = llm_time.remaining()
+            budget = LOOKUP_BUDGET_SEC if left is None else min(LOOKUP_BUDGET_SEC, max(2.0, left - LOOKUP_RESERVE_SEC))
+            await asyncio.wait(tasks.values(), timeout=budget)
     finally:  # 시간이 다 됐거나 요청이 취소돼도 남은 조회를 정리한다
         for t in tasks.values():
             if not t.done():
@@ -146,6 +193,14 @@ def _authorities_block(auths: list[Authority]) -> str:
 
 
 async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> CounselResponse:
+    pre = _Prefetched(laws, predetermined_queries(req), limit=3)
+    try:
+        return await _run(req, llm, pre, reviewer)
+    finally:  # 접수가 실패하거나 시간이 다 돼도 남은 조회를 정리한다
+        await pre.close()
+
+
+async def _run(req: CounselRequest, llm: StructuredLLM, laws: _Prefetched, reviewer) -> CounselResponse:
     steps: list[AgentStep] = []
 
     # 0) 서버에서 한 번 더 가리기
@@ -171,7 +226,12 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         },
         ensure_ascii=False,
     )
-    intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
+    left = llm_time.remaining()
+    if left is None:
+        intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
+    else:  # 대응안을 쓸 시간을 남긴다
+        with llm_time.deadline(max(llm_time.MIN_ATTEMPT, left - DRAFT_RESERVE_SEC)):
+            intake = await llm.ask(INTAKE_SYSTEM, intake_input, IntakeOut, max_tokens=1500)
     said = " ".join([message, summary_in, *(t for _, t in history)])  # 사용자가 쓴 외국 글자는 허용
     if korean.is_mixed(intake.event_type, said):
         intake.event_type = "말씀하신 상황"
@@ -320,8 +380,10 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         tips_by_ai = bool(ai_tips)
 
     # 6) 교차검토 (다른 AI). 규칙 검사를 통과한 글만 본다. 실패해도 답은 나가고 '검토 보류'만 표시.
+    left = llm_time.remaining()
     rv = await review.run_review(
-        reviewer,
+        reviewer if left is None or left >= MIN_REVIEW_SEC + 1 or reviewer is None or isinstance(reviewer, review.NoReviewer)
+        else review.OutOfTime(reviewer),
         message,
         review.split_sentences(checked.reply, checked.todo, limit=False),
         review.pick_articles(auth_list, [c.id for c in checked.citations]),

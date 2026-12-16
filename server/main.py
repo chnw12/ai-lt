@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -10,7 +11,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from counsel import counsel_router, draft_router, evidence_router, followup_router, qa_router, recheck_router, status_router
-from counsel.law_source import make_law_source
+from counsel.law_source import LawGoKrSource, make_law_source
+from counsel.prewarm import keep_warm
 from counsel.llm import make_llm
 from counsel.review import make_reviewer
 from counsel.router import get_law_source, get_llm, get_reviewer
@@ -35,7 +37,15 @@ async def lifespan(app: FastAPI):
     reviewer = make_reviewer()  # 교차검토 (REVIEW_PROVIDER, 키 없으면 '검토 보류')
     app.state.reviewer_name = reviewer.name + (" (키 없음)" if type(reviewer).__name__ == "_MissingKey" else "")
     app.dependency_overrides[get_reviewer] = lambda: reviewer
-    yield
+    # 자주 쓰는 법령을 뒤에서 받아 둔다. 기다리지 않으므로 실패하거나 늦어도 서버는 뜬다.
+    warm = None
+    if isinstance(laws, LawGoKrSource) and os.getenv("LAW_PREWARM", "1") != "0":
+        warm = asyncio.create_task(keep_warm(laws))
+    try:
+        yield
+    finally:
+        if warm is not None:
+            warm.cancel()
 
 
 app = FastAPI(title="AI 변호인단", lifespan=lifespan, docs_url=None if os.getenv("ENV") == "prod" else "/docs")

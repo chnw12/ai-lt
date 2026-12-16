@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -217,7 +218,10 @@ class CounselApi {
             headers: {'Content-Type': 'application/json; charset=utf-8'},
             body: jsonEncode(req.toJson()),
           )
-          .timeout(const Duration(seconds: 120));
+          // 서버가 30초 안에 답하거나 안내를 돌려준다. 그보다 조금 더 기다린다.
+          .timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      throw CounselApiException('AI 답변이 시간 안에 오지 않았어요. 아래 기본 안내를 먼저 보고, 잠시 뒤 다시 시도해 주세요.');
     } catch (_) {
       throw CounselApiException('서버에 연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.');
     }

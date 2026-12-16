@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from .citation_check import _ARTICLE_REF, _norm
 from .korean import KOREAN_ONLY, is_mixed
+from .llm import remaining as time_left
 from .law_source import Authority
 from .redact import redact
 from .schemas import ReviewNote, ReviewResult
@@ -302,6 +303,17 @@ def make_reviewer(provider: str | None = None) -> Reviewer | NoReviewer:
     return OpenAICompatReviewer(name, key, model, base, extra)
 
 
+class OutOfTime:
+    """상담 마감이 다 돼 갈 때. 검토 AI 를 부르지 않고 '검토 보류'로 답을 내보낸다."""
+
+    def __init__(self, inner) -> None:
+        self.name = getattr(inner, "name", "")
+        self._off = isinstance(inner, NoReviewer) or inner is None
+
+    async def review(self, question, sentences, auths):
+        raise ReviewUnavailable("답변 시간이 길어져 이번에는 검토를 건너뛰었어요")
+
+
 class _MissingKey:
     """키를 아직 안 넣었을 때. 답은 그대로 나가고 '검토 보류'만 뜬다."""
 
@@ -412,7 +424,9 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="법제처에서 대조할 조문을 찾지 못해 검토하지 않았어요")
     try:
-        out = await asyncio.wait_for(reviewer.review(question, sentences, auths), REVIEW_BUDGET_SEC)
+        left = time_left()
+        budget = REVIEW_BUDGET_SEC if left is None else min(REVIEW_BUDGET_SEC, max(0.5, left - 1.0))
+        out = await asyncio.wait_for(reviewer.review(question, sentences, auths), budget)
     except asyncio.TimeoutError:
         log.warning("교차검토 보류: 시간 초과")
         return ReviewResult(status="pending", reviewer=reviewer.name,

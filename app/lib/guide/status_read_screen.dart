@@ -94,7 +94,8 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
       setState(() => _error = '화면에서 글을 찾지 못했어요. 조회 결과가 뜬 뒤에 눌러 주세요.');
       return;
     }
-    _input.text = text.length > 20000 ? text.substring(text.length - 20000) : text;
+    // 줄이는 일은 보내기 직전에 날짜를 보고 한다. 여기서 뒤쪽만 남기면 최신이 위인 화면에서 최신 기록이 사라진다.
+    _input.text = text;
     await _read();
   }
 
@@ -102,7 +103,8 @@ class _StatusReadScreenState extends State<StatusReadScreen> {
     final text = _input.text.trim();
     if (text.isEmpty || _loading) return;
     // 원본은 기기 안에만 남는다. 보낼 글을 먼저 보여 준다.
-    final masked = await confirmSend(context, compactPaste(Redactor().redact(text).text));
+    final compact = compactPasteInfo(Redactor().redact(text).text);
+    final masked = await confirmSend(context, compact.text, notice: compact.notice);
     if (masked == null || !mounted) return;
     setState(() {
       _loading = true;
