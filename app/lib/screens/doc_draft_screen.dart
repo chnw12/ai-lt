@@ -74,6 +74,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   bool _aiBusy = false;
   bool _aiUsed = false;
   String? _aiNote;
+  String? _beforePolish; // 다듬기 직전 글 (되돌리기용)
   int? _savedId; // 서류함에 저장된 id
   bool _dirty = false; // 저장 뒤 고친 곳이 있음
 
@@ -105,6 +106,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   void _make() => setState(() {
         _aiUsed = false;
         _aiNote = null;
+        _beforePolish = null;
         _step = _S.draft;
         _editing = false;
         _edited = false;
@@ -217,7 +219,12 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
       final end = paras.skip(paras.length - 2).map((p) => p.plain);
       final extra = _doc == DocKind.plea ? ['존경하는 재판장님께'] : const <String>[];
       if (!mounted) return;
+      if (res.paragraphs.every((x) => x.trim().isEmpty)) {
+        setState(() => _aiNote = 'AI가 빈 답을 보냈어요. 쓰던 글은 그대로 뒀어요.');
+        return;
+      }
       setState(() {
+        _beforePolish = _text.text;
         _text.text = '${_doc.title}\n\n${[...head, ...extra, ...res.paragraphs, ...end].join('\n\n')}';
         _edited = true;
         _dirty = true;
@@ -229,7 +236,9 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ].join('\n');
       });
     } on CounselApiException catch (e) {
-      if (mounted) setState(() => _aiNote = '${e.message}\n지금 초안은 그대로 써도 돼요.');
+      if (mounted) setState(() => _aiNote = '${e.message}\n쓰던 글은 그대로 뒀어요.');
+    } catch (_) {
+      if (mounted) setState(() => _aiNote = 'AI 다듬기에 실패했어요. 쓰던 글은 그대로 뒀어요.');
     } finally {
       if (mounted) setState(() => _aiBusy = false);
     }
@@ -593,6 +602,17 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               label: _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
               icon: Icons.auto_fix_high_rounded,
               onPressed: _aiBusy ? null : _polish),
+        if (_beforePolish != null && !_aiBusy)
+          SecondaryButton(
+              label: '다듬기 전 글로 되돌리기',
+              icon: Icons.undo_rounded,
+              onPressed: () => setState(() {
+                    _text.text = _beforePolish!;
+                    _beforePolish = null;
+                    _dirty = true;
+                    _checked = false;
+                    _aiNote = '다듬기 전 글로 되돌렸어요.';
+                  })),
         if (_aiNote != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
