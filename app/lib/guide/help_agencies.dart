@@ -20,7 +20,10 @@ const agencies = <Agency>[
   Agency('경찰 112', '112', '방금 돈을 보냈다면 바로 신고하세요. 보이스피싱 등은 지급정지도 요청해요',
       urgent: true, stages: {CaseStage.beforeReport}),
   // 지급정지·피해구제는 보이스피싱·메신저 사칭 같은 전기통신금융사기일 때만이라 '먼저'를 붙이지 않는다 (12/3 폰 테스트)
-  Agency('금융감독원', '1332', '보이스피싱·메신저 사칭이라면 지급정지·피해구제 절차를 알려줘요',
+  // 1394 는 경찰청 통합대응단의 상담·제보 번호(2026.2.1~). 긴급은 112, 금융 상담은 1332 로 역할을 나눠 적는다.
+  Agency('경찰청 보이스피싱 통합대응단', '1394', '보이스피싱 피해 상담, 번호·사이트 제보. 급하면 112예요',
+      stages: {CaseStage.beforeReport, CaseStage.police}),
+  Agency('금융감독원', '1332', '금융 관련 상담, 보이스피싱 피해구제·환급 절차를 알려줘요',
       stages: {CaseStage.beforeReport, CaseStage.police}),
   Agency('경찰청 사이버범죄 신고시스템', 'ecrm.police.go.kr', '인터넷 사기 신고, 상대 계좌·번호 피해 이력 조회',
       stages: {CaseStage.beforeReport, CaseStage.police}),
