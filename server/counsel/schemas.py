@@ -98,6 +98,14 @@ class Verification(BaseModel):
     failed_queries: list[str] = []  # 연결 실패로 못 받은 조문 (법령 이름·번호만). 이것만 다시 조회할 수 있다
 
 
+class DocAdvice(BaseModel):
+    state: Literal["recommend", "hold", "unavailable"]  # 추천 가능 / 추천 보류(절차 확인) / 추천 불가(사유 안내)
+    kinds: list[str] = Field(default_factory=list)  # 앱 DocKind 이름
+    note: str = ""  # 사용자에게 보여줄 안내 문장 (서류 이름 자리에 쓰지 않는다)
+    procedure: Literal["civil", "criminal"] | None = None
+    blocked: dict[str, str] = Field(default_factory=dict)  # 만들면 안 되는 서류 → 사유
+
+
 class CounselResponse(BaseModel):
     stage: Stage
     stage_label: str
@@ -106,7 +114,9 @@ class CounselResponse(BaseModel):
     deadlines: list[Deadline]  # 인용 확인을 통과한 것만
     citations: list[Citation]  # 인용 확인을 통과한 것만
     questions: list[str]  # 상담사가 더 물어볼 것
-    doc_hint: str | None  # 서류 초안 버튼에 보여줄 서류 이름
+    doc_hint: str | None  # 서류 초안 버튼에 보여줄 서류 이름. 추천할 때만 값이 있다
+    doc: DocAdvice | None = None  # 서류 추천 상태와 안내
+    notice_status: Literal["received", "not_received", "unknown"] = "not_received"  # 불송치 통지
     how_made: list[AgentStep]
     removed_claims: int  # 인용 확인에서 빠진 근거·기한 수
     fraud_type: str = "other"  # 사기 유형 (fraud_types.FRAUD_LABEL 키)

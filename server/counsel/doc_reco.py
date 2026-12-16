@@ -28,14 +28,3 @@ def recommend(ftype: str | None, stage: str, notice: bool = False, procedure: st
     if stage == "trial":
         return ["plea", "restitution"], False
     return ["statement"], False
-
-
-def hint_text(ftype: str | None, stage: str, notice: bool = False, procedure: str | None = None) -> str:
-    """AI 답변에 붙는 '추천 서류' 한 줄 (pipeline 에서 사용)."""
-    docs, ask = recommend(ftype, stage, notice, procedure)
-    names = {"plea": "엄벌 탄원서", "restitution": "배상명령 신청서", "statement": "진술서(피해 경위서)", "objection": "이의신청서"}
-    if ask:
-        return "민사(돈 돌려받는 소송)인지 형사(고소·형사재판)인지 먼저 확인해야 해서 서류 추천을 보류한다"
-    if not docs:
-        return "민사 절차라 앱이 만드는 서류 초안은 없다. 지급명령·소송·강제집행 절차를 글로 안내한다"
-    return "·".join(names[d] for d in docs)

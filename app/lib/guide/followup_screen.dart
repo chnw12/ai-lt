@@ -175,6 +175,18 @@ class _FollowupScreenState extends State<FollowupScreen> {
         ),
       ];
 
+  String? get _restitutionBlocked => widget.facts?.blocked[DocKind.restitution];
+
+  /// 상담에서 배상명령을 신청할 수 없다고 정해졌으면 후속 안내에서도 권하지 않는다
+  List<String> _todoFor(FollowupAnswer a) => _restitutionBlocked == null
+      ? a.todo
+      : [...a.todo.where((t) => !t.contains('배상명령')), _restitutionBlocked!];
+
+  List<DocKind> _docsFor(FollowupAnswer a) => [
+        for (final n in a.docs)
+          if (!(widget.facts?.blocked.containsKey(DocKind.values.byName(n)) ?? false)) DocKind.values.byName(n)
+      ];
+
   List<Widget> _result() {
     if (_loading) {
       return const [
@@ -211,14 +223,14 @@ class _FollowupScreenState extends State<FollowupScreen> {
       _gap(_box('무슨 뜻인가요?', [Text(a.means, style: const TextStyle(fontSize: 16, height: 1.6))],
           color: AppColors.primarySoft)),
       _gap(_box('지금 할 일', [
-        for (var i = 0; i < a.todo.length; i++)
+        for (final (i, t) in _todoFor(a).indexed)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text('${i + 1}. ${a.todo[i]}', style: const TextStyle(fontSize: 16, height: 1.55)),
+            child: Text('${i + 1}. $t', style: const TextStyle(fontSize: 16, height: 1.55)),
           ),
       ])),
       // 기한은 서버가 법제처 조문에서 읽어 온 값만 보여준다 (앱에 숫자를 적어 두지 않음)
-      for (final d in a.deadlines)
+      for (final d in a.deadlines.where((d) => !(_restitutionBlocked != null && d.name.contains('배상'))))
         _gap(InformationCard(
           color: AppColors.warning,
           borderColor: const Color(0xFFEAD28F),
@@ -261,16 +273,20 @@ class _FollowupScreenState extends State<FollowupScreen> {
               ),
           ]),
         )),
-      if (a.docs.isNotEmpty && widget.facts != null)
+      if (a.docs.isNotEmpty && widget.facts != null && _docsFor(a).isEmpty && _restitutionBlocked != null)
+        _gap(InformationCard(
+            color: AppColors.surfaceWarm,
+            child: Text(_restitutionBlocked!, style: const TextStyle(fontSize: 15, height: 1.55)))),
+      if (_docsFor(a).isNotEmpty && widget.facts != null)
         _gap(PrimaryButton(
-          label: '${DocKind.values.byName(a.docs.first).label} 초안 만들기 ›',
+          label: '${_docsFor(a).first.label} 초안 만들기 ›',
           icon: Icons.edit_note_rounded,
           onPressed: () => pxPush(
               context,
               (_) => DocDraftScreen(
                   facts: widget.facts!.withStage(_picked!.stage),
                   notice: _picked == Outcome.policeNoReferral,
-                  initial: DocKind.values.byName(a.docs.first))),
+                  initial: _docsFor(a).first)),
         )),
       _gap(SecondaryButton(
         label: next == null ? '상담으로 돌아가기' : '"${next.label}" 단계로 상담 이어가기',

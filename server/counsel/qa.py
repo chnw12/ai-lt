@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check, korean, review, rules, verify
+from . import case_state, citation_check, consistency, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
@@ -170,7 +171,12 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         out.answer, _, removed_stop = rules.strip_stop_payment(out.answer, [])
         if removed_stop:
             ruled.append(rules.TRADE_STOP_NOTE)
-    obj_lines, _, obj_art = rules.objection_facts(auth_list) if rules.is_objection_case("", "", q) else ([], None, None)
+    user_texts = [*(redact(h.text)[0] for h in req.history[-8:] if h.role == "user"), q]
+    notice = case_state.notice_status(user_texts, stage=req.stage or "")
+    said_no_notice = notice == case_state.NOT_RECEIVED and any(re.search(r"못|안\s*받|없|아직|아니", t) for t in user_texts)
+    civil = case_state.civil_status(user_texts)
+    obj_lines, _, obj_art = rules.objection_facts(auth_list) \
+        if rules.is_objection_case("", "", q) and not said_no_notice else ([], None, None)
     if obj_art is not None:
         out.answer, _ = rules.strip_objection_claims(out.answer, [])
         ruled += obj_lines
@@ -197,6 +203,12 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
         rv = review.mark_incomplete(rv)
     checked.reply = " ".join(x for x in [checked.reply, *ruled] if x)
+    why = case_state.restitution_block(civil)
+    if why or said_no_notice:  # 상담과 같은 최종 일관성 검사 (사용자가 자기 상황을 말한 경우)
+        checked.reply = consistency.enforce(
+            checked.reply, [], [], [], [], stage="police" if said_no_notice else (req.stage or "trial"), ftype="phishing",
+            notice=notice if said_no_notice else case_state.RECEIVED, civil=civil, procedure=None,
+            said=said, verification=v).reply
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,

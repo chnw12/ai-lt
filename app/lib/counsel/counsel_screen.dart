@@ -811,6 +811,37 @@ class _CounselScreenState extends State<CounselScreen> {
         ),
       ];
 
+  /// 추천 가능 → 초안 만들기, 추천 보류 → 진행 절차 확인하기, 추천 불가 → 사유 안내
+  List<Widget> _docAction(CounselAnswer a) {
+    final d = a.doc;
+    Widget note(String text) => _gap(InformationCard(
+        color: AppColors.surfaceWarm, child: Text(text, style: const TextStyle(fontSize: 15, height: 1.55))));
+    switch (d?.state) {
+      case 'hold':
+        return [
+          _gap(PrimaryButton(
+            label: '진행 절차 확인하기 ›',
+            subtitle: d!.note,
+            icon: Icons.help_outline_rounded,
+            onPressed: _openDocDraft,
+          ))
+        ];
+      case 'unavailable':
+        return [if (d!.note.isNotEmpty) note(d.note)];
+      default:
+        return [
+          if (a.docHint != null)
+            _gap(PrimaryButton(
+              label: '서류 초안 만들기 ›',
+              subtitle: '상담 내용으로 ${a.docHint} 초안을 써 드려요',
+              icon: Icons.edit_note_rounded,
+              onPressed: _openDocDraft,
+            )),
+          if (a.docHint != null && d != null && d.note.isNotEmpty) note(d.note),
+        ];
+    }
+  }
+
   // 12: 상담 답변 — 단계 → 지금 할 일 → 기한 → 준비할 증거 → 추천 행동 → 추가 기능 → 근거·AI 설명
   List<Widget> _answerView(CounselAnswer a) {
     final trialLike = _stage == CaseStage.trial || _stage == CaseStage.afterVerdict;
@@ -908,13 +939,7 @@ class _CounselScreenState extends State<CounselScreen> {
             color: AppColors.surfaceWarm,
             child: Text('상담사 질문: $q', style: const TextStyle(fontSize: 15, height: 1.5)))),
       // 5. 추천 다음 행동
-      if (a.docHint != null)
-        _gap(PrimaryButton(
-          label: '서류 초안 만들기 ›',
-          subtitle: '상담 내용으로 ${a.docHint} 초안을 써 드려요',
-          icon: Icons.edit_note_rounded,
-          onPressed: _openDocDraft,
-        )),
+      ..._docAction(a),
       // 6. 추가 기능 (큰 청록 버튼이 아니라 아이콘 목록)
       const Padding(
         padding: EdgeInsets.only(top: 6, bottom: 8),
@@ -1159,7 +1184,17 @@ class _CounselScreenState extends State<CounselScreen> {
     return (k == null || k == 'other') ? null : k;
   }
 
-  DocFacts _factsFromCounsel() => DocFacts(stage: _stage, fraudType: _typeKey, saidInCounsel: List.of(_typed));
+  Map<DocKind, String> get _blockedDocs => {
+        for (final e in (_answer?.doc?.blocked ?? const <String, String>{}).entries)
+          if (DocKind.values.any((k) => k.name == e.key)) DocKind.values.byName(e.key): e.value
+      };
+
+  DocFacts _factsFromCounsel() => DocFacts(
+      stage: _stage,
+      fraudType: _typeKey,
+      procedure: _answer?.doc?.procedure,
+      blocked: _blockedDocs,
+      saidInCounsel: List.of(_typed));
 
   Future<DocFacts> _facts() async {
     if (widget.repo != null && _caseId != null) {
@@ -1168,6 +1203,8 @@ class _CounselScreenState extends State<CounselScreen> {
         return DocFacts(
           stage: _stage,
           fraudType: _typeKey,
+          procedure: _answer?.doc?.procedure,
+          blocked: _blockedDocs,
           amount: b.record.damageAmount,
           timeline: b.timeline,
           evidence: b.evidence,

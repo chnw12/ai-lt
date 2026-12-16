@@ -109,6 +109,7 @@ class DocFacts {
     this.stage = CaseStage.beforeReport,
     this.fraudType,
     this.procedure,
+    this.blocked = const {},
     this.amount,
     this.timeline = const [],
     this.evidence = const [],
@@ -119,6 +120,7 @@ class DocFacts {
   final CaseStage stage;
   final String? fraudType; // 사기 유형 키 (없으면 단계만 보고 추천)
   final String? procedure; // 'civil' | 'criminal' | null(모름)
+  final Map<DocKind, String> blocked; // 상담에서 만들 수 없다고 정해진 서류 → 사유
   final int? amount;
   final List<TimelineEvent> timeline;
   final List<EvidenceItem> evidence;
@@ -127,12 +129,12 @@ class DocFacts {
 
   /// 결과(불송치 등)를 받은 단계로 바꾼 사본. 후속 안내에서 서류를 만들 때 쓴다.
   DocFacts withStage(CaseStage s) => DocFacts(
-      stage: s, fraudType: fraudType, procedure: procedure, amount: amount, timeline: timeline, evidence: evidence,
+      stage: s, fraudType: fraudType, procedure: procedure, blocked: blocked, amount: amount, timeline: timeline, evidence: evidence,
       summary: summary, saidInCounsel: saidInCounsel);
 
   /// 민사/형사를 정한 사본
   DocFacts withProcedure(String? p) => DocFacts(
-      stage: stage, fraudType: fraudType, procedure: p, amount: amount, timeline: timeline, evidence: evidence,
+      stage: stage, fraudType: fraudType, procedure: p, blocked: blocked, amount: amount, timeline: timeline, evidence: evidence,
       summary: summary, saidInCounsel: saidInCounsel);
 
   /// "상담에서 가져온 내용" 확인 칸

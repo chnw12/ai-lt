@@ -76,6 +76,24 @@ class AgentStep {
   final String status;
 }
 
+/// 서류 추천 상태. 서류 이름(docHint)과 사용자 안내 문구(note)를 따로 받는다.
+class DocAdvice {
+  const DocAdvice({required this.state, this.note = '', this.procedure, this.blocked = const {}});
+  final String state; // recommend(추천 가능) | hold(추천 보류) | unavailable(추천 불가)
+  final String note;
+  final String? procedure; // civil | criminal | null
+  final Map<String, String> blocked; // 만들면 안 되는 서류(DocKind 이름) → 사유
+
+  static DocAdvice? fromJson(Object? j) => j is Map
+      ? DocAdvice(
+          state: j['state'] as String,
+          note: (j['note'] as String?) ?? '',
+          procedure: j['procedure'] as String?,
+          blocked: ((j['blocked'] as Map?) ?? const {}).map((k, v) => MapEntry(k as String, v as String)),
+        )
+      : null;
+}
+
 class CounselAnswer {
   CounselAnswer({
     required this.stageLabel,
@@ -85,6 +103,7 @@ class CounselAnswer {
     required this.citations,
     required this.questions,
     required this.docHint,
+    this.doc,
     required this.howMade,
     required this.disclaimer,
     this.fraudLabel,
@@ -103,6 +122,7 @@ class CounselAnswer {
   final List<Citation> citations;
   final List<String> questions;
   final String? docHint;
+  final DocAdvice? doc; // 옛 서버 응답엔 없음
   final List<AgentStep> howMade;
   final String disclaimer;
   final String? fraudLabel; // 사기 유형 (5주차). 서버가 "기타"로 판단하면 null
@@ -124,6 +144,7 @@ class CounselAnswer {
         citations: [...citations, for (final (t, q) in articles) Citation('(다시 확인) $t', q, null)],
         questions: questions,
         docHint: docHint,
+        doc: doc,
         howMade: howMade,
         disclaimer: disclaimer,
         fraudLabel: fraudLabel,
@@ -150,6 +171,7 @@ class CounselAnswer {
         ],
         questions: (j['questions'] as List).cast<String>(),
         docHint: j['doc_hint'] as String?,
+        doc: DocAdvice.fromJson(j['doc']),
         howMade: [
           for (final s in j['how_made'] as List)
             AgentStep(

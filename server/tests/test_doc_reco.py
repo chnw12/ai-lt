@@ -75,16 +75,17 @@ def test_unknown_type_asks_at_trial_only_for_saved_cases():
     assert recommend(None, "beforeReport") == (["statement"], False)
 
 
-@pytest.mark.parametrize("ftype,stage,proc,expect_in,expect_not", [
-    ("acquaintance_loan", "trial", None, "보류", "배상명령"),
-    ("acquaintance_loan", "trial", "civil", "민사 절차", "탄원서"),
-    ("acquaintance_loan", "trial", "criminal", "배상명령", "보류"),
-    ("phishing", "trial", None, "배상명령", "보류"),
+@pytest.mark.parametrize("ftype,stage,proc,state,kinds", [
+    ("acquaintance_loan", "trial", None, "hold", []),
+    ("acquaintance_loan", "trial", "civil", "unavailable", []),
+    ("acquaintance_loan", "trial", "criminal", "recommend", ["plea", "restitution"]),
+    ("phishing", "trial", None, "recommend", ["plea", "restitution"]),
 ])
-def test_server_doc_hint_matches_app_rule(ftype, stage, proc, expect_in, expect_not):
+def test_server_doc_state_matches_app_rule(ftype, stage, proc, state, kinds):
     client, _ = make_client(GOOD)
     body = client.post("/counsel", json={"stage": stage, "message": "가상 사건", "fraud_type": ftype, "procedure": proc}).json()
-    assert expect_in in body["doc_hint"] and expect_not not in body["doc_hint"]
+    assert body["doc"]["state"] == state and body["doc"]["kinds"] == kinds
+    assert (body["doc_hint"] is None) == (state != "recommend")
 
 
 def test_ai_failure_returns_clear_error_and_fixed_rules_do_not_need_ai():

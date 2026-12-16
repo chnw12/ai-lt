@@ -47,6 +47,23 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   _S _step = _S.pick;
   DocKind _doc = DocKind.statement;
   late String? _procedure = widget.facts.procedure; // 민사/형사 (유형상 헷갈릴 때 사용자가 고른다)
+  String? _civilSuit; // 배상명령: 같은 피해 민사소송 확인 답 ('no' | 'yes' | 'unsure')
+
+  /// 배상명령 신청서를 만들기 전에 막아야 하는 사유. null 이면 진행해도 된다.
+  String? get _restitutionStop {
+    final known = widget.facts.blocked[DocKind.restitution];
+    if (known != null) return known;
+    return switch (_civilSuit) {
+      'yes' => '같은 피해로 민사 손해배상 소송이 법원에 진행 중이면 배상명령은 신청할 수 없어요. '
+          '진행 중인 민사소송에서 배상을 구하시고, 자세한 것은 법원 민원실이나 대한법률구조공단(132)에 확인하세요.',
+      'unsure' => '같은 피해로 진행 중인 민사소송이 있는지 먼저 확인해 주세요. 진행 중이면 배상명령은 신청할 수 없어요. '
+          '법원 민원실이나 대한법률구조공단(132)에 물어볼 수 있어요.',
+      _ => null,
+    };
+  }
+
+  bool get _restitutionGate =>
+      _step == _S.fill && _doc == DocKind.restitution && (_civilSuit != 'no' || _restitutionStop != null);
   final Map<String, List<String>> _ans = {};
   bool _editing = false;
   bool _edited = false;
@@ -269,7 +286,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: switch (_step) {
                     _S.pick => _pick(),
-                    _S.fill => _fill(),
+                    _S.fill => _restitutionGate ? _restitutionCheck() : _fill(),
                     _S.draft => _draft(),
                     _S.done => _done(),
                   },
@@ -294,7 +311,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   List<Widget> _pick() {
     final reco = recommendDocs(widget.facts.stage,
         notice: widget.notice, fraudType: widget.facts.fraudType, procedure: _procedure);
-    final rec = reco.docs;
+    final rec = reco.docs.difference(widget.facts.blocked.keys.toSet());
     if (reco.ask) return _askProcedure();
     if (_procedure == 'civil' && rec.isEmpty) return _civilNote();
     final order = [
@@ -319,6 +336,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           child: PixelButton(
             onTap: () => setState(() {
               _doc = k;
+              _civilSuit = null;
               _ans.clear();
               _step = _S.fill;
             }),
@@ -337,6 +355,40 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ),
       _note('고소장처럼 법적 판단이 많이 들어가는 서류는 만들지 않아요. 고소는 경찰서 민원실 안내를 따르거나 '
           '대한법률구조공단(132)에 물어보세요.'),
+    ];
+  }
+
+  List<Widget> _restitutionCheck() {
+    final stop = _restitutionStop;
+    if (stop != null) {
+      return [
+        const Text('배상명령 신청서는 지금 만들지 않아요', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        Text(stop, style: const TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 14),
+        SecondaryButton(label: '다른 서류 보기', onPressed: () => setState(() {
+              _civilSuit = null;
+              _back();
+            })),
+      ];
+    }
+    return [
+      const Text('만들기 전에 하나만 확인할게요.\n같은 피해(같은 돈)를 돌려 달라는 민사소송이나 지급명령이 법원에 진행 중인가요?',
+          style: TextStyle(fontSize: 15, height: 1.6)),
+      const SizedBox(height: 12),
+      for (final (v, t) in const [
+        ('no', '아니요 (없거나, 준비만 하고 있거나, 다른 피해예요)'),
+        ('yes', '네, 같은 피해로 진행 중이에요'),
+        ('unsure', '잘 모르겠어요'),
+      ])
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: PixelButton(
+            onTap: () => setState(() => _civilSuit = v),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            child: Text(t, style: const TextStyle(fontSize: 15, height: 1.5)),
+          ),
+        ),
     ];
   }
 

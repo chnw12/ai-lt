@@ -12,12 +12,12 @@ import re
 
 from pydantic import BaseModel, Field
 
-from . import citation_check, doc_reco, fraud_types, korean, review, rules, verify
+from . import case_state, citation_check, consistency, fraud_types, korean, review, rules, verify
 from .korean import KOREAN_ONLY
 from .law_source import Authority, LawSource, normalize_query
 from .llm import StructuredLLM
 from .redact import redact
-from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse, Deadline
+from .schemas import STAGE_LABEL, AgentStep, CounselRequest, CounselResponse, Deadline, DocAdvice
 
 log = logging.getLogger("counsel.pipeline")
 
@@ -57,6 +57,8 @@ class IntakeOut(BaseModel):
     fraud_type: str = Field(description="사기 유형 키 하나 (목록은 입력에 있음). 어디에도 안 맞으면 other")
     sub_label: str = Field(description="other 일 때만: 세부 유형 이름 (예: 명의도용 대출). 아니면 빈 글")
     sub_tips: list[str] = Field(description="other 일 때만: 그 유형에서 피해자가 먼저 할 일 2~3개, 한 줄씩. 기한 숫자·조문 번호 쓰지 말 것. 아니면 빈 목록")
+    notice_status: str = Field(default="", description="이 사건의 경찰 불송치 통지: received(실제로 받았다고 말함) / not_received(받지 않음·예정·걱정·가정) / unknown(알 수 없음, 다른 사건 이야기)")
+    civil_suit: str = Field(default="", description="민사 손해배상 소송: none(언급 없음) / not_filed(준비 중·아직 안 함) / same_pending(이 사기와 같은 피해로 법원에 진행 중) / other_pending(다른 피해로 진행 중) / unclear(진행 여부나 같은 피해인지 모름)")
 
 
 class CiteOut(BaseModel):
@@ -187,6 +189,13 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     if ftype == "other" and intake.sub_label.strip():
         fraud_label = redact(intake.sub_label.strip())[0][:30]
 
+    # 사건 상태 (규칙 + 접수 AI 는 조심하는 쪽으로만). 답변·기한·서류가 모두 이 값을 같이 쓴다.
+    user_texts = [summary_in, *(t for r, t in history if r == "user"), message]
+    notice = case_state.notice_status(user_texts, req.event, stage, intake.notice_status)
+    civil = case_state.civil_status(user_texts, intake.civil_suit)
+    procedure = case_state.infer_procedure(user_texts, req.procedure, civil)
+    restitution_why = case_state.restitution_block(civil)
+
     # 2) 증거·타임라인 (규칙)
     missing = [e.label for e in req.evidence if not e.have]
     tl_sorted = sorted(timeline, key=lambda x: (x[0] == "", x[0]))
@@ -200,7 +209,7 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     # 3) 법령 조회 (MCP). 검색어도 한 번 더 가린다.
     queries: list[str] = []
     type_q = fraud_types.TYPE_QUERIES.get(ftype, []) if early else []
-    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if req.event == "notice" else []) + type_q + intake.search_queries:
+    for q in BASE_QUERIES[stage] + (NOTICE_QUERIES if notice == case_state.RECEIVED else []) + type_q + intake.search_queries:
         q = redact(q)[0].strip()
         q = normalize_query(RENAMED.get(q, q))
         if q and "■" not in q and q not in queries:
@@ -224,6 +233,10 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
     draft_input = (
         f"지금 단계: {stage_label}\n"
         f"이 단계의 답변 방향: {STAGE_GUIDE[stage]}\n"
+        + (f"이 사건에서 지킬 것: {restitution_why} 배상명령 신청을 reply·todo 에서 권하지 마라.\n" if restitution_why else "")
+        + ("이 사건에서 지킬 것: 민사 절차다. 배상명령·탄원서(형사재판 서류)를 권하지 마라.\n" if procedure == "civil" else "")
+        + ("이 사건에서 지킬 것: 불송치 통지를 받았다고 확인되지 않았다. 이의신청 기한을 이 사람의 기한으로 쓰지 마라.\n"
+           if stage == "police" and notice != case_state.RECEIVED else "") +
         f"사기 유형: {fraud_label}. {fraud_types.TYPE_HINT.get(ftype, '')}\n"
         f"사건 정리: {intake.summary}\n"
         f"앞선 대화: {json.dumps([f'{r}: {t}' for r, t in history], ensure_ascii=False)}\n"
@@ -259,7 +272,8 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
         draft.questions = [rules.TYPE_QUESTION, *draft.questions]
     if ftype in rules.CIVIL_ONLY_TYPES:  # 민사 유형에는 배상명령·탄원서(형사재판)를 권하지 않는다
         draft.reply, draft.todo, _ = rules.strip_criminal_trial_docs(draft.reply, draft.todo, f"{said} {summary_in}")
-    objection = rules.is_objection_case(req.event or "", stage, f"{message} {summary_in}")
+    objection = notice == case_state.RECEIVED and stage in ("beforeReport", "police", "prosecution") \
+        and rules.is_objection_case("notice", "police", f"{message} {summary_in}")
     obj_lines, obj_value, obj_art = rules.objection_facts(auth_list) if objection else ([], None, None)
     if objection:
         draft.reply, draft.todo = rules.strip_objection_claims(draft.reply, draft.todo)
@@ -335,23 +349,36 @@ async def run_counsel(req: CounselRequest, llm: StructuredLLM, laws: LawSource, 
             v.review, v.overall = "held", "held"
         steps.append(AgentStep(name="교차검토", did=did, status=st))
 
-    doc_hint = doc_reco.hint_text(ftype, stage, req.event == "notice", req.procedure)  # 앱 recommendedDocs 와 같은 표
-    questions = [redact(q)[0] for q in draft.questions][:2]
+    questions = [redact(q)[0] for q in draft.questions]
+    if stage in ("beforeReport", "police") and case_state.should_ask_notice(notice, user_texts):
+        questions = [case_state.NOTICE_QUESTION, *questions]
+    tips = ai_tips if tips_by_ai else (fraud_types.TYPE_TIPS.get(ftype, []) if early else [])
+
+    # 7) 최종 일관성 검사 (규칙). 교차검토 뒤, 나가기 직전
+    final = consistency.enforce(checked.reply, checked.todo, checked.deadlines, list(tips), questions,
+                                stage=stage, ftype=ftype, notice=notice, civil=civil, procedure=procedure,
+                                said=said, verification=v)
+    if final.found:
+        steps.append(AgentStep(name="일관성 검사", did="서로 맞지 않는 안내를 뺌: " + ", ".join(dict.fromkeys(final.found))))
+    decision = case_state.decide_docs(ftype, stage, notice, procedure, civil)
 
     return CounselResponse(
         stage=stage,
         stage_label=stage_label,
-        reply=checked.reply,
-        todo=checked.todo,
-        deadlines=checked.deadlines,
+        reply=final.reply,
+        todo=final.todo,
+        deadlines=final.deadlines,
         citations=checked.citations,
-        questions=questions,
-        doc_hint=doc_hint,
+        questions=final.questions,
+        doc_hint=decision.hint,
+        doc=DocAdvice(state=decision.state, kinds=decision.kinds, note=decision.note,
+                      procedure=decision.procedure, blocked=decision.blocked),
+        notice_status=notice,
         how_made=steps,
         removed_claims=checked.removed,
         fraud_type=ftype,
         fraud_label=fraud_label,
-        type_tips=ai_tips if tips_by_ai else (fraud_types.TYPE_TIPS.get(ftype, []) if early else []),
+        type_tips=final.tips,
         type_help=fraud_types.help_for(ftype) if early else [],
         tips_by_ai=tips_by_ai,
         review=rv,
