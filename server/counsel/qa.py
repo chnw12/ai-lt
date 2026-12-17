@@ -137,19 +137,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         )
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
-    # 사용자가 말한 진행 상황(경찰에 신고했다·고소장을 냈다). 고소 전 단계에서만 읽는다.
-    filing = None
-    if req.stage in (None, "beforeReport"):
-        filing = progress.filing_status([*(h.text for h in req.history[-8:] if h.role == "user"), req.question])
-    if filing == progress.AMBIGUOUS and progress.only_ambiguous_short(req.question):
+    # 사용자가 말한 진행 상황(신고·고소, 송치, 불송치 통지, 기소, 재판, 판결 …)을 읽어 단계 전환을 제안한다.
+    det = progress.detect([*(h.text for h in req.history[-8:] if h.role == "user"), req.question], req.stage)
+    if det and det.short_ask:
         return AskResponse(
-            answer=progress.AMBIGUOUS_ANSWER, citations=[], suggestions=progress.SUGGEST[progress.AMBIGUOUS],
+            answer=progress.AMBIGUOUS_ANSWER, citations=[], suggestions=det.suggestions,
             scope="general", removed_claims=0,
             review=ReviewResult(status="skipped", reason="신고·고소 구분 되묻기"), verification=Verification(),
         )
-    eff_stage = "police" if filing == progress.COMPLAINT else req.stage
-    note = {progress.COMPLAINT: progress.COMPLAINT_NOTE, progress.REPORT_ONLY: progress.REPORT_ONLY_NOTE,
-            progress.AMBIGUOUS: progress.AMBIGUOUS_NOTE}.get(filing or "", "")
+    eff_stage = (det.stage if det and det.stage else req.stage)
+    note = det.note if det else ""
     # 맥락 없는 단순 정의 질문은 이미 아래 topic_queries에 조회 조문이 정해져 있다.
     # 답변 생성, 원문 대조, 교차검토는 그대로 수행한다.
     if not hist and not req.stage and re.fullmatch(
@@ -201,8 +198,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     out.answer = korean.drop_mixed_sentences(out.answer, allowed) or \
         "답변 글을 제대로 만들지 못했어요. 같은 질문을 한 번 더 해 주세요."
     out.suggestions = korean.keep_clean(out.suggestions, allowed)
-    if filing:  # 이미 한 일을 다시 묻게 하는 추천 질문을 막고, 진행 상황에 맞는 질문으로 바꾼다
-        out.suggestions = progress.SUGGEST[filing]
+    if det:  # 이미 한 일을 다시 묻게 하는 추천 질문을 막고, 진행 상황에 맞는 질문으로 바꾼다
+        out.suggestions = det.suggestions
     ruled: list[str] = []
     said = " ".join([q, *hist])
     if rules.is_trade_text(said):
@@ -259,7 +256,7 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         removed_claims=checked.removed,
         review=rv,
         verification=v,
-        suggested_stage="police" if filing == progress.COMPLAINT else None,
+        suggested_stage=det.stage if det else None,  # type: ignore[arg-type]
     )
 
 

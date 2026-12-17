@@ -201,3 +201,61 @@ def test_filing_status_typos_and_spacing(text, want):
 def test_typo_short_report_asks_back():
     body = make(FakeLLM()).post("/ask", json={"question": "경찰에신고햇오", "stage": "beforeReport"}).json()
     assert "고소장을 접수하셨나요" in body["answer"]
+
+
+# ---- 모든 단계 전환 ----
+@pytest.mark.parametrize("text,cur,stage", [
+    ("검찰로넘어갔다고 연락이 왔어", "beforeReport", "prosecution"),
+    ("검찰로 송치됐대요", "police", "prosecution"),
+    ("사건이 검찰에 넘어갔어", None, "prosecution"),
+    ("검사가 기소했어요", "prosecution", "trial"),
+    ("재판에 넘겨졌대", "police", "trial"),
+    ("재판이 시작됐어요", "prosecution", "trial"),
+    ("불기소처분 받았어요", "prosecution", None),
+    ("불기소 통지가 왔어", "police", "prosecution"),
+    ("판결이 났어요", "trial", "afterVerdict"),
+    ("징역 받았어요", "trial", "afterVerdict"),
+    ("유죄판결 나왔어", "trial", "afterVerdict"),
+])
+def test_stage_events(text, cur, stage):
+    d = progress.detect([text], cur)
+    assert (d.stage if d else None) == stage
+
+
+@pytest.mark.parametrize("text", [
+    "검찰로 넘어갈까 봐 걱정이에요", "송치되면 어떻게 돼요", "검찰로 넘어갔나요?", "재판은 언제 시작해요",
+    "아직 검찰에 안 넘어갔어요", "불송치가 뭐예요", "기소되면 어떻게 되나요", "검찰이라며 전화가 왔어요",
+    "판결이 나면 어떻게 해요", "아직 판결 안 났어요",
+])
+def test_stage_events_not_triggered(text):
+    d = progress.detect([text], "beforeReport")
+    assert d is None or d.stage is None
+
+
+def test_nonreferral_needs_actual_notice():
+    assert progress.detect(["불송치 결정 통지를 받았어요"], "beforeReport").stage == "police"
+    d = progress.detect(["불송치 결정이 나올까 봐 걱정돼요"], "beforeReport")
+    assert d is None or d.stage is None
+
+
+def test_no_backward_move():
+    assert progress.detect(["경찰서에 고소장 냈어요"], "trial") is None
+    assert progress.detect(["검찰로 넘어갔어"], "trial") is None
+
+
+def test_skipped_stage_assumes_filed():
+    d = progress.detect(["검찰로넘어갔다고 연락이 왔어"], "beforeReport")
+    assert "이미 지난 것으로 본다" in d.note
+
+
+def test_ask_prosecution_switches_answer_and_suggestions():
+    llm = FakeLLM()
+    body = make(llm).post("/ask", json={"question": "검찰로넘어갔다고 연락이 왔어", "stage": "beforeReport"}).json()
+    assert body["suggested_stage"] == "prosecution"
+    assert "고소장은 어떻게 쓰나요?" not in body["suggestions"] and any("검찰" in s for s in body["suggestions"])
+    assert "검찰 단계다" in llm.seen[-1] and "송치" in llm.seen[-1]
+
+
+def test_ask_hypothetical_keeps_stage():
+    body = make(FakeLLM()).post("/ask", json={"question": "검찰로 넘어갈까 봐 걱정돼요", "stage": "police"}).json()
+    assert body["suggested_stage"] is None
