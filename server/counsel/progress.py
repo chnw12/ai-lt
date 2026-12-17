@@ -11,22 +11,29 @@ COMPLAINT = "complaint"      # 고소장 접수함
 REPORT_ONLY = "report_only"  # 신고(진정)만 함, 고소는 아직
 AMBIGUOUS = "ambiguous"      # 경찰에 알렸다는데 신고인지 고소인지 모름
 
-_DONE = r"(?:했|냈|접수|제출|넣었|넣은|됐|되었|완료|한\s*상태|하고\s*왔|해\s*놨|해\s*뒀|함\b|ㅎㅐㅆ)"
-_NEG = r"(?:안|못|아직|않|없|전에|하려|할\s*거|할까|하고\s*싶|하면|하는\s*법|어떻게|어디)"
+# 띄어쓰기를 모두 지운 글로 읽는다(붙여 쓴 말·오타 대응). 햇→했, 냇→냈 등은 먼저 고친다.
+_DONE = r"(?:했|냈|접수|제출|넣었|넣은|됐|되었|완료|한상태|하고왔|해놨|해뒀|함$|함[.!~]*$|ㅎㅐㅆ)"
+_NEG = r"(?:안|못|아직|않|없|전에|하려|할거|할까|하고싶|하면|하는법|어떻게|어디)"
 
-# 고소(장) … 했다
-_COMPLAINT = re.compile(r"고소(?:장|를|는|도|까지)?[^.?!,\n]{0,6}?" + _DONE)
-_COMPLAINT_NEG = re.compile(_NEG + r"[^.?!\n]{0,6}고소|고소[^.?!\n]{0,6}?(?:안\s*(?:했|냈|함)|못\s*(?:했|냈)|아직|않)")
-# 신고 … 했다
-_REPORT = re.compile(r"(?:신고|진정)(?:를|는|도|만|까지)?[^.?!,\n]{0,6}?" + _DONE)
-_REPORT_NEG = re.compile(_NEG + r"[^.?!\n]{0,6}(?:신고|진정)|(?:신고|진정)[^.?!\n]{0,6}?(?:안\s*(?:했|함)|못\s*(?:했)|아직)")
-_REPORT_ONLY = re.compile(r"(?:신고|진정|112)\s*만|단순\s*신고|고소(?:장|는|까지는?)?\s*(?:은|는)?\s*(?:안|못|아직)|고소장\s*(?:은|는)?\s*(?:안|못|아직)")
-_POLICE_WENT = re.compile(r"(?:경찰|파출소|지구대|경찰서)[^.?!\n]{0,8}(?:가서|갔|다녀|찾아)")
+_COMPLAINT = re.compile(r"고소(?:장|를|는|도|까지)?[^.?!,\n]{0,5}?" + _DONE)
+_COMPLAINT_NEG = re.compile(_NEG + r"[^.?!\n]{0,4}고소|고소(?:장|를|는|도)?[^.?!\n]{0,4}?(?:안(?:했|냈|함)|못(?:했|냈)|아직|않)")
+_REPORT = re.compile(r"(?:신고|진정)(?:를|는|도|만|까지)?[^.?!,\n]{0,5}?" + _DONE)
+_REPORT_NEG = re.compile(_NEG + r"[^.?!\n]{0,4}(?:신고|진정)|(?:신고|진정)(?:를|는|도)?[^.?!\n]{0,4}?(?:안(?:했|함)|못했|아직)")
+_REPORT_ONLY = re.compile(r"(?:신고|진정|112)만|단순신고|고소(?:장|는|까지는?)?(?:은|는)?(?:안|못|아직)|고소장(?:은|는)?(?:안|못|아직)")
+_POLICE_WENT = re.compile(r"(?:경찰|파출소|지구대|경찰서)[^.?!\n]{0,8}(?:가서|갔|다녀|찾아|감$)")
+_FIX = (("햇", "했"), ("냇", "냈"), ("됏", "됐"), ("넣엇", "넣었"), ("갓", "갔"), ("왓", "왔"), ("접수햇", "접수했"))
+
+
+def _norm(text: str) -> str:
+    t = "".join(text.split())
+    for a, b in _FIX:
+        t = t.replace(a, b)
+    return t
 
 
 def _read(text: str) -> str | None:
-    t = text.strip()
-    if _REPORT_ONLY.search(t.replace(" ", "")) or _REPORT_ONLY.search(t):
+    t = _norm(text)
+    if _REPORT_ONLY.search(t):
         return REPORT_ONLY
     if _COMPLAINT.search(t) and not _COMPLAINT_NEG.search(t):
         return COMPLAINT

@@ -184,3 +184,20 @@ def test_no_stage_change_when_already_police():
 def test_law_count_matches_citations():
     body = make(FakeLLM()).post("/ask", json={"question": "배상명령이 뭐예요?"}).json()
     assert body["verification"]["law_count"] <= len(body["citations"])
+
+
+@pytest.mark.parametrize("text,want", [
+    ("경찰에신고햇오", progress.AMBIGUOUS), ("경찰에신고했오", progress.AMBIGUOUS), ("경찰서가서신고함", progress.AMBIGUOUS),
+    ("경찰가서 신고햇어", progress.AMBIGUOUS), ("경찰서 갔다왔어", progress.AMBIGUOUS), ("112신고했음", progress.AMBIGUOUS),
+    ("고소장냈어", progress.COMPLAINT), ("고소장 접수햇어요", progress.COMPLAINT), ("고소했습니다", progress.COMPLAINT),
+    ("고소장제출했음", progress.COMPLAINT), ("경찰서에고소장냇어요", progress.COMPLAINT),
+    ("신고만햇어", progress.REPORT_ONLY), ("고소는안했어", progress.REPORT_ONLY), ("고소장은 아직요", progress.REPORT_ONLY),
+    ("고소장어떻게써", None), ("신고어디서해", None), ("고소할거야", None),
+])
+def test_filing_status_typos_and_spacing(text, want):
+    assert progress.filing_status([text]) == want
+
+
+def test_typo_short_report_asks_back():
+    body = make(FakeLLM()).post("/ask", json={"question": "경찰에신고햇오", "stage": "beforeReport"}).json()
+    assert "고소장을 접수하셨나요" in body["answer"]
