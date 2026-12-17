@@ -85,7 +85,7 @@ void main() {
     final v = await checkEvidencePhoto(Uint8List(1),
         reader: _Reader('12월 3일 이체 350,000원 보냈습니다 확인'), api: api);
     expect(v.usable, isTrue);
-    expect(v.kind, contains('AI 확인 못 함'));
+    expect(v.note, contains('AI 확인은 못 했어요'));
   });
 
   test('가림 상자는 사진 밖으로 나가지 않고 너무 작아지지 않는다', () {
@@ -112,11 +112,14 @@ void main() {
       });
     }));
     await t.pumpWidget(MaterialApp(
-        home: QaScreen(api: api, stage: CaseStage.trial, seedAnswer: '재판 중이시군요. 연락처 010-1234-5678')));
+        home: QaScreen(showBanner: false, api: api, stage: CaseStage.trial, seedAnswer: '재판 중이시군요. 연락처 010-1234-5678')));
     expect(find.textContaining('재판 중이시군요'), findsOneWidget);
     expect(find.textContaining('5678'), findsNothing);
     await t.enterText(find.byType(TextField), '배상명령은 어떻게 해요?');
     await t.tap(find.text('묻기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(body!['stage'], 'trial');
     expect((body!['history'] as List).first['role'], 'assistant');

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/case_repository.dart';
 import '../data/models.dart';
+import '../theme/app_colors.dart';
 
 /// 사건 입력 화면. 새 사건(caseId 없음) 또는 이어하기(caseId 있음).
 /// 저장 버튼을 누르면 기기 안 암호화 DB 에만 저장한다. 서버로는 아무것도 안 보낸다.
@@ -132,7 +133,8 @@ class _CaseInputScreenState extends State<CaseInputScreen> {
           ? const Center(child: CircularProgressIndicator())
           : Form(
               key: _formKey,
-              child: ListView(
+              child: Column(children: [
+               Expanded(child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
                   const _Notice(
@@ -223,19 +225,28 @@ class _CaseInputScreenState extends State<CaseInputScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text('빠진 증거 $missing개가 있어요.',
-                          style: const TextStyle(color: Colors.red)),
+                          style: const TextStyle(color: AppColors.emergencyText)),
                     ),
-                  const SizedBox(height: 32),
-                  FilledButton(
+                  const SizedBox(height: 8),
+                  const Text('가상 사건으로 테스트해 주세요. 절차 정보 안내이며 결과를 단정하지 않아요.',
+                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      textAlign: TextAlign.center),
+                ],
+              )),
+              // 저장 버튼은 아래에 고정 (길게 적어도 항상 보인다)
+              Container(
+                decoration: const BoxDecoration(
+                    color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.divider))),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
                     onPressed: _saving ? null : _save,
                     child: Text(_saving ? '저장 중…' : '이 기기에 저장하기'),
                   ),
-                  const SizedBox(height: 8),
-                  const Text('가상 사건으로 테스트해 주세요. 절차 정보 안내이며 결과를 단정하지 않아요.',
-                      style: TextStyle(fontSize: 12, color: Colors.black54),
-                      textAlign: TextAlign.center),
-                ],
+                ),
               ),
+            ]),
             )),
     );
   }
@@ -376,8 +387,9 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          border: Border.all(color: Colors.black87),
-          color: Colors.white,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(12),
+          color: AppColors.primarySoft,
         ),
         child: Row(children: [
           const Icon(Icons.lock_outline, size: 20),

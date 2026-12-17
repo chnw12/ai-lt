@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .llm import LLMBusy, LLMRefused, StructuredLLM
+from .korean import KOREAN_ONLY, is_mixed
 from .redact import redact
 from .router import get_llm
 
@@ -45,7 +46,7 @@ class ReadOut(BaseModel):
 
 SYSTEM = """너는 사기 피해자 앱의 '증거 분류' 담당이다. 입력은 사진에서 읽은 글(이름·번호는 ■■■ 로 가려짐)이다.
 글이 사기 피해 증거(송금 내역, 대화, 계약·영수증, 판매글)로 볼 만한지 kind 를 고르고, 글에 있는 사실만으로 한 줄 note 를 쓴다.
-글이 뜻이 없거나 사기와 무관하면 unrelated. 가린 내용을 추측하지 마라. 법률 판단은 하지 않는다."""
+글이 뜻이 없거나 사기와 무관하면 unrelated. 가린 내용을 추측하지 마라. 법률 판단은 하지 않는다.""" + KOREAN_ONLY
 
 # AI 없이도 거르는 규칙 (글이 너무 짧거나 관련 낱말이 하나도 없으면 AI 에 묻지 않는다)
 RELATED = ("송금", "이체", "입금", "계좌", "원", "카카오", "카톡", "문자", "대화", "거래", "판매", "구매", "택배",
@@ -75,4 +76,6 @@ async def read_evidence(req: EvidenceReadRequest, llm: StructuredLLM = Depends(g
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"읽는 중 문제가 생겼어요 ({type(e).__name__})") from None
     note = redact(out.note)[0][:60]
+    if is_mixed(note, text):
+        note = "읽은 글을 확인해 주세요"
     return EvidenceReadResponse(kind=out.kind, label=KIND_LABEL[out.kind], note=note, usable=out.kind != "unrelated")

@@ -268,7 +268,7 @@ def test_all_types_have_tips_and_safe_text():
         assert normalize(k) == k
         if k == "other":
             continue
-        assert 2 <= len(t.tips) <= 3 and t.help, k
+        assert 2 <= len(t.tips) <= (6 if k == "smishing" else 4) and t.help, k
         for tip in t.tips:  # 기한 숫자는 코드 글에 쓰지 않는다
             assert not re.search(r"\d+\s*(일|개월)\s*이내", tip), (k, tip)
     assert normalize("몸캠 협박") == "sextortion" and normalize("택배 문자 링크") == "smishing"

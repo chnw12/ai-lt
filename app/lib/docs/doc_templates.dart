@@ -16,15 +16,40 @@ enum DocKind {
   final String when;
 }
 
-/// 지금 단계에 맞는 추천 서류 (목업: 재판 중이면 탄원서·배상명령, 불송치 통지면 이의신청서)
-Set<DocKind> recommendedDocs(CaseStage stage, {bool notice = false}) {
-  if (notice && stage == CaseStage.police) return {DocKind.objection};
+/// 서류 추천 결과. ask 가 true 면 민사(돈 돌려받는 소송)인지 형사(고소·형사재판)인지 먼저 물어야 한다.
+class DocReco {
+  const DocReco(this.docs, {this.ask = false});
+  final Set<DocKind> docs;
+  final bool ask;
+}
+
+/// 돈 문제(민사)로도 갈 수 있는 유형. 서버 counsel/doc_reco.py 의 CIVIL_POSSIBLE 과 같아야 한다.
+const civilPossibleTypes = {'acquaintance_loan', 'contract', 'jeonse'};
+
+/// 서버 counsel/doc_reco.py 와 같은 규칙 (골든 파일 server/tests/doc_reco_cases.json 으로 서로 맞춰 본다).
+/// - 불송치 통지(경찰 단계) → 이의신청서. 전세사기피해자 결정 이의신청은 앱 서류가 아니다(외부).
+/// - 민사로 확인되면 앱이 만드는 서류는 추천하지 않는다.
+/// - 민사로 갈 수 있는 유형인데 경찰·검찰 단계가 아니고 민사/형사를 모르면 추천을 보류하고 묻는다.
+/// - 유형을 모르면(옛 저장 사건) 재판 단계에서만 되묻고, 그 밖의 단계는 단계만 본다.
+DocReco recommendDocs(CaseStage stage, {bool notice = false, String? fraudType, String? procedure}) {
+  if (notice && stage == CaseStage.police) return const DocReco({DocKind.objection});
+  if (procedure == 'civil') return const DocReco({});
+  final criminalStage = stage == CaseStage.police || stage == CaseStage.prosecution;
+  if (procedure == null && fraudType != null && civilPossibleTypes.contains(fraudType) && !criminalStage) {
+    return const DocReco({}, ask: true);
+  }
+  if (procedure == null && stage == CaseStage.trial && (fraudType == null || fraudType == 'other')) {
+    return const DocReco({}, ask: true); // 유형을 몰라 민사인지 형사재판인지 알 수 없다
+  }
   return switch (stage) {
-    CaseStage.trial => {DocKind.plea, DocKind.restitution},
-    CaseStage.beforeReport || CaseStage.police => {DocKind.statement},
-    CaseStage.prosecution || CaseStage.afterVerdict => {DocKind.statement},
+    CaseStage.trial => const DocReco({DocKind.plea, DocKind.restitution}),
+    _ => const DocReco({DocKind.statement}),
   };
 }
+
+/// 지금 단계에 맞는 추천 서류 (목업: 재판 중이면 탄원서·배상명령, 불송치 통지면 이의신청서)
+Set<DocKind> recommendedDocs(CaseStage stage, {bool notice = false, String? fraudType, String? procedure}) =>
+    recommendDocs(stage, notice: notice, fraudType: fraudType, procedure: procedure).docs;
 
 /// 상담에서 못 들은 것만 버튼으로 묻는 질문
 class DocQuestion {
@@ -82,6 +107,9 @@ class DocPara {
 class DocFacts {
   const DocFacts({
     this.stage = CaseStage.beforeReport,
+    this.fraudType,
+    this.procedure,
+    this.blocked = const {},
     this.amount,
     this.timeline = const [],
     this.evidence = const [],
@@ -90,6 +118,9 @@ class DocFacts {
   });
 
   final CaseStage stage;
+  final String? fraudType; // 사기 유형 키 (없으면 단계만 보고 추천)
+  final String? procedure; // 'civil' | 'criminal' | null(모름)
+  final Map<DocKind, String> blocked; // 상담에서 만들 수 없다고 정해진 서류 → 사유
   final int? amount;
   final List<TimelineEvent> timeline;
   final List<EvidenceItem> evidence;
@@ -98,7 +129,13 @@ class DocFacts {
 
   /// 결과(불송치 등)를 받은 단계로 바꾼 사본. 후속 안내에서 서류를 만들 때 쓴다.
   DocFacts withStage(CaseStage s) => DocFacts(
-      stage: s, amount: amount, timeline: timeline, evidence: evidence, summary: summary, saidInCounsel: saidInCounsel);
+      stage: s, fraudType: fraudType, procedure: procedure, blocked: blocked, amount: amount, timeline: timeline, evidence: evidence,
+      summary: summary, saidInCounsel: saidInCounsel);
+
+  /// 민사/형사를 정한 사본
+  DocFacts withProcedure(String? p) => DocFacts(
+      stage: stage, fraudType: fraudType, procedure: p, blocked: blocked, amount: amount, timeline: timeline, evidence: evidence,
+      summary: summary, saidInCounsel: saidInCounsel);
 
   /// "상담에서 가져온 내용" 확인 칸
   List<(String, String)> get overview => [

@@ -1,3 +1,4 @@
+import 'dart:async';
 // 5주차 화면 테스트: 결과별 후속 안내, 궁금한 것 물어보기, 요약·PDF, 서류 초안 AI 다듬기.
 // 서버는 MockClient 가짜 응답. 가상 사건만 사용.
 import 'dart:convert';
@@ -134,6 +135,8 @@ void main() {
     expect(find.text('30일 이내'), findsOneWidget);
     expect(find.textContaining('진술서'), findsWidgets);
     await t.scrollUntilVisible(find.text('상담으로 돌아가기'), 200);
+    await t.ensureVisible(find.text('상담으로 돌아가기'));
+    await t.pump();
     await t.tap(find.text('상담으로 돌아가기'));
     await t.pumpAndSettle();
     expect(result?.outcome, Outcome.prosecutionNoIndict);
@@ -179,6 +182,9 @@ void main() {
 
     await t.enterText(find.byType(TextField), '제 번호 010-2222-3333 인데 항고는요?');
     await t.tap(find.text('묻기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(sent.last['question'], isNot(contains('3333')));
     expect((sent.last['history'] as List).length, 2);
@@ -248,6 +254,8 @@ void main() {
     )));
     await t.tap(find.text('초안 만들기'));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('AI로 문장 다듬기 (선택)'));
+    await t.pump();
     await t.tap(find.text('AI로 문장 다듬기 (선택)'));
     await t.pumpAndSettle();
     expect(find.text('AI에 이렇게 보낼게요'), findsOneWidget);
@@ -263,6 +271,53 @@ void main() {
     expect(find.textContaining('사건번호'), findsOneWidget); // 머리 줄은 기기 양식 그대로
     expect(find.textContaining('[확인 필요]로 바꿨어요'), findsOneWidget);
   });
+
+  for (final fail in [true, false]) {
+    testWidgets('서류 초안: 직접 고친 글은 다듬기 ${fail ? '실패(시간 초과)해도' : '뒤에도 되돌리기로'} 남는다', (t) async {
+      _tall(t);
+      final api = GuideApi(
+        baseUrl: 'https://test.example',
+        client: MockClient((req) async {
+          if (fail) throw TimeoutException('느림');
+          return _json({'paragraphs': ['AI가 쓴 문단입니다.'], 'fixed': 0, 'notes': []});
+        }),
+      );
+      await t.pumpWidget(_app(DocDraftScreen(
+        api: api,
+        initial: DocKind.statement,
+        facts: const DocFacts(saidInCounsel: ['중고거래로 돈을 보냈어요']),
+      )));
+      await t.tap(find.text('초안 만들기'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('직접 고치기'));
+      await t.pump();
+      await t.tap(find.text('직접 고치기'));
+      await t.pumpAndSettle();
+      final field = find.byType(TextField).first;
+      await t.enterText(field, '초안 제목\n\n내가 직접 쓴 문장입니다.');
+      await t.ensureVisible(find.text('고치기 끝'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('고치기 끝'), warnIfMissed: false);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('AI로 문장 다듬기 (선택)'));
+      await t.pump();
+      await t.tap(find.text('AI로 문장 다듬기 (선택)'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('보내기'));
+      await t.pumpAndSettle();
+      if (fail) {
+        expect(find.textContaining('내가 직접 쓴 문장입니다.', findRichText: true), findsOneWidget);
+        expect(find.text('다듬기 전 글로 되돌리기'), findsNothing);
+      } else {
+        expect(find.textContaining('내가 직접 쓴 문장입니다.', findRichText: true), findsNothing);
+        await t.ensureVisible(find.text('다듬기 전 글로 되돌리기'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('다듬기 전 글로 되돌리기'));
+        await t.pumpAndSettle();
+        expect(find.textContaining('내가 직접 쓴 문장입니다.', findRichText: true), findsOneWidget);
+      }
+    });
+  }
 
   testWidgets('사기 유형 직접 고르기 → 요청에 담기고, 기타면 "AI가 정리한 안내"와 도움받을 곳이 보인다', (t) async {
     _tall(t);
@@ -289,7 +344,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('전세사기'));
     await t.pumpAndSettle();
-    expect(find.text('유형: 전세사기 (바꾸기)'), findsOneWidget);
+    expect(find.text('유형 바꾸기'), findsOneWidget);
     await t.enterText(find.byType(TextField), '보증금을 못 받았어요 (가상)');
     await t.tap(find.text('말하기'));
     await t.pumpAndSettle();
@@ -298,6 +353,8 @@ void main() {
     expect(sent!['fraud_type'], 'jeonse');
     expect(find.text('사기 유형: 명의도용 대출'), findsOneWidget);
     expect(find.textContaining('AI가 정리한 안내'), findsOneWidget);
-    expect(find.text('이 유형에서 도움받을 곳'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('도움받을 곳'), 300,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('도움받을 곳'), findsOneWidget);
   });
 }

@@ -23,6 +23,25 @@ const fraudTypes = <(String, String)>[
   ('acquaintance_loan', '지인에게 빌려준 돈 (차용 사기)'),
 ];
 
+/// 이야기 적기의 입력 예시(가상 사건). 고른 유형에 맞춰 보여 준다.
+const fraudExamples = <String, String>{
+  'secondhand': '중고거래로 35만원 보냈는데 연락이 끊겼어요',
+  'shopping': '쇼핑몰에서 12만원을 입금했는데 물건이 안 오고 사이트가 닫혔어요',
+  'phishing': '검사라는 사람 전화를 받고 300만원을 보냈어요',
+  'account_takeover': '가족인 척하는 메신저를 받고 80만원을 보냈어요',
+  'smishing': '택배 문자의 링크를 눌렀더니 모르는 결제가 됐어요',
+  'sextortion': '영상통화 뒤에 영상을 퍼뜨리겠다며 돈을 달라고 해요',
+  'job_scam': '알바라고 해서 통장과 카드를 보냈는데 계좌가 정지됐어요',
+  'jeonse': '전세 계약이 끝났는데 보증금을 못 받고 집주인과 연락이 안 돼요',
+  'ticket': '공연 티켓값 20만원을 보냈는데 티켓을 안 보내요',
+  'game_item': '게임 아이템값 15만원을 보냈는데 아이템을 안 줘요',
+  'contract': '업체에 계약금 200만원을 보냈는데 물건도 환불도 없어요',
+  'invest': '리딩방을 믿고 500만원을 넣었는데 출금이 안 돼요',
+  'ponzi': '고수익을 준다는 곳에 1000만원을 맡겼는데 지급이 멈췄어요',
+  'romance': '온라인에서 사귄 사람에게 150만원을 보냈는데 계속 더 달라고 해요',
+  'acquaintance_loan': '지인에게 100만원을 빌려줬는데 거짓 이유였고 안 갚아요',
+};
+
 String? fraudTypeLabel(String? key) =>
     fraudTypes.where((t) => t.$1 == key).map((t) => t.$2).firstOrNull;
 

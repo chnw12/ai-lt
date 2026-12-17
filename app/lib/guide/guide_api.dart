@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../counsel/counsel_api.dart';
 import '../data/models.dart';
 import '../counsel/review_box.dart';
+import '../counsel/verification_box.dart';
 
 /// 수사·재판 결과 (서버 followup.py 의 OUTCOMES 와 같은 이름)
 enum Outcome {
@@ -77,13 +78,28 @@ class FollowupAnswer {
 }
 
 class QaAnswer {
-  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review]);
+  QaAnswer(this.answer, this.citations, this.suggestions, this.scope, this.disclaimer, [this.review, this.rawVerification]);
+  final Object? rawVerification;
+  Verification get verification =>
+      Verification.from(rawVerification, citations: citations.length, reviewStatus: review?.status);
   final String answer;
   final List<Citation> citations;
   final List<String> suggestions;
   final String scope; // general | my_case | off_topic
   final String disclaimer;
   final ReviewInfo? review; // 교차검토 (꺼져 있으면 null)
+  String? suggestedStage; // 서버가 대화에서 읽은 새 단계 (없으면 null)
+
+  /// 다시 조회한 법령을 더하고 상태만 바꾼다 (답 글은 그대로)
+  QaAnswer rechecked(List<(String, String)> articles, Object verification) => QaAnswer(
+      answer,
+      [...citations, for (final (t, q) in articles) Citation('(다시 확인) $t', q, null)],
+      suggestions,
+      scope,
+      disclaimer,
+      review,
+      verification)
+    ..suggestedStage = suggestedStage;
 
   factory QaAnswer.fromJson(Map<String, dynamic> j) => QaAnswer(
         j['answer'] as String,
@@ -95,7 +111,8 @@ class QaAnswer {
         j['scope'] as String,
         j['disclaimer'] as String,
         ReviewInfo.fromJson(j['review']),
-      );
+        j['verification'],
+      )..suggestedStage = j['suggested_stage'] as String?;
 }
 
 /// 사건 조회 화면 읽기 결과 (서버 status.py)
@@ -192,6 +209,16 @@ class GuideApi {
   Future<EvidenceRead> readEvidence(String text) async {
     final j = await _post('/evidence/read', {'text': text});
     return EvidenceRead(j['label'] as String, j['note'] as String, j['usable'] as bool);
+  }
+
+  /// 실패한 법령만 다시 조회 (AI 를 부르지 않는다). 돌려주는 것: 새 조문, 새 상태(note 포함)
+  Future<(List<(String, String)>, Map<String, dynamic>)> recheckLaws(Verification v) async {
+    final j = await _post('/laws/recheck',
+        {'queries': v.failedQueries, 'law_count': v.lawCount, 'citation': v.citation, 'review': v.review});
+    return (
+      [for (final a in j['articles'] as List) (a['title'] as String, a['quote'] as String)],
+      {...j['verification'] as Map<String, dynamic>, 'note': j['note']},
+    );
   }
 
   /// facts 는 이미 가린 사실 한 줄씩

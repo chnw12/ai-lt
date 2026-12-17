@@ -7,19 +7,21 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import citation_check, review
-from .law_source import TELECOM_LAW, Authority, LawSource
+from . import case_state, citation_check, consistency, korean, progress, review, rules, verify
+from .korean import KOREAN_ONLY
+from .law_source import TELECOM_LAW, Authority, LawSource, normalize_query
 from .llm import LLMBusy, LLMRefused, StructuredLLM
-from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block
+from .pipeline import RENAMED, STAGE_GUIDE, CiteOut, _authorities_block, lookup
 from .redact import redact
 from .router import get_law_source, get_llm, get_reviewer
-from .schemas import DISCLAIMER, Citation, ReviewResult, Stage
+from .schemas import DISCLAIMER, Citation, ReviewResult, Stage, Verification
 
 
 class QaTurn(BaseModel):
@@ -40,6 +42,8 @@ class AskResponse(BaseModel):
     scope: Literal["general", "my_case", "off_topic"]
     removed_claims: int
     review: ReviewResult | None = None
+    verification: Verification | None = None
+    suggested_stage: Stage | None = None  # 말한 내용으로 보아 단계가 바뀐 것 같을 때 (앱이 화면 단계를 바꿔 보여 줌)
     disclaimer: str = DISCLAIMER
 
 
@@ -105,19 +109,52 @@ ANSWER_SYSTEM = """너는 사기 피해자용 앱의 '법률 절차 질문 답�
 3. 목록에 없는 조문 번호를 answer 에 쓰지 마라. 기한 숫자는 조회된 조문에 있을 때만 쓴다.
 4. suggestions 는 이어서 물어볼 만한 짧은 질문 2~3개.
 5. '사용자 사건 단계'가 있으면 그 단계 이후에 할 수 있는 절차 위주로 답한다. 이미 지난 단계 절차는 길게 설명하지 않는다.
-6. "변호사와 상담하세요"로 넘기지 말고, 조회된 조문 안에서 절차를 직접 단계별로 안내한다."""
+6. "변호사와 상담하세요"로 넘기지 말고, 조회된 조문 안에서 절차를 직접 단계별로 안내한다.
+7. 배상명령을 안내할 때는 '배상명령 신청서를 써서 내는 방법'을 추천 방법으로 먼저 설명하고, 앱의 '서류 작성'에서 신청서 초안을 만들 수 있다고 알려 준다. 말로 신청하는 방법은 조회된 조문에 있을 때만 부가 설명으로 한 문장만 쓴다.""" + KOREAN_ONLY
 
 OFF_TOPIC = "저는 사기 피해 절차만 안내할 수 있어요. 고소, 수사, 재판, 피해금 돌려받기에 대해 물어봐 주세요."
-MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '상담 시작하기'로 이야기해 주세요."
+MY_CASE_TAIL = "\n\n내 사건에 맞춘 안내가 필요하면 홈에서 '새로운 사건 상담하기'로 이야기해 주세요."
 
 router = APIRouter(tags=["qa"])
 log = logging.getLogger("counsel.qa")
 
 
 async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer=None) -> AskResponse:
+    # 전체 질문이 일치할 때만 사용한다. 법률 질문이 덧붙으면 일반 경로로 처리한다.
+    short = req.question.strip().rstrip("!?.~。 ")
+    if short in ("안녕", "안녕하세요", "반갑습니다", "감사합니다", "고맙습니다", "고마워", "고마워요"):
+        greeting = short in ("안녕", "안녕하세요", "반갑습니다")
+        return AskResponse(
+            answer="안녕하세요. 사기 피해 절차에 대해 물어보세요." if greeting else "도움이 필요하면 언제든 물어보세요.",
+            citations=[], suggestions=[], scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="기본 인사 안내"), verification=Verification(),
+        )
+    if short in ("증거는 어디서 등록해", "증거는 어디서 등록해요", "증거 보관함 어디 있어요", "증거 보관함 위치"):
+        return AskResponse(
+            answer="하단 ‘내 사건’에서 해당 사건의 기록을 열고 ‘증거 보관함’ → ‘증거 넣기’를 누르세요.",
+            citations=[], suggestions=[], scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="앱 사용법 안내"), verification=Verification(),
+        )
     q = redact(req.question)[0]
     hist = [f"{h.role}: {redact(h.text)[0]}" for h in req.history[-8:]]
-    plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
+    # 사용자가 말한 진행 상황(신고·고소, 송치, 불송치 통지, 기소, 재판, 판결 …)을 읽어 단계 전환을 제안한다.
+    det = progress.detect([*(h.text for h in req.history[-8:] if h.role == "user"), req.question], req.stage)
+    if det and det.short_ask:
+        return AskResponse(
+            answer=progress.AMBIGUOUS_ANSWER, citations=[], suggestions=det.suggestions,
+            scope="general", removed_claims=0,
+            review=ReviewResult(status="skipped", reason="신고·고소 구분 되묻기"), verification=Verification(),
+        )
+    eff_stage = (det.stage if det and det.stage else req.stage)
+    note = det.note if det else ""
+    # 맥락 없는 단순 정의 질문은 이미 아래 topic_queries에 조회 조문이 정해져 있다.
+    # 답변 생성, 원문 대조, 교차검토는 그대로 수행한다.
+    if not hist and not req.stage and re.fullmatch(
+        r"(?:배상명령|불송치|불기소|이의신청|지급정지)(?:이|은|의)?\s*(?:뭐예요|뭔가요|무엇인가요|뜻|의미)", short
+    ) and topic_queries(q):
+        plan = PlanOut(scope="general", search_queries=[])
+    else:
+        plan = await llm.ask(PLAN_SYSTEM, f"질문: {q}\n앞선 대화: {hist}", PlanOut, max_tokens=800)
     scope = plan.scope if plan.scope in ("general", "my_case", "off_topic") else "general"
     if scope == "off_topic":
         return AskResponse(answer=OFF_TOPIC, citations=[], suggestions=["고소는 어떻게 하나요?", "배상명령이 뭐예요?"],
@@ -128,20 +165,16 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
     for query in plan.search_queries[:3] + topic_queries(q):
         if query not in queries:
             queries.append(query)
-    for query in queries[:7]:
-        query = RENAMED.get(redact(query)[0].strip(), query)
-        if not query or "■" in query:
-            continue
-        try:
-            found = await laws.search(query, limit=2)
-            if not found:
-                log.warning("질문 채팅 조문 없음: %s", query)
-            for a in found:
-                auths.setdefault(a.id, a)
-        except Exception as e:  # 조회 실패는 답을 막지 않지만 로그에는 남긴다(법령 이름·오류 종류만)
-            log.warning("질문 채팅 조회 오류: %s → %s", query, type(e).__name__)
+    asked = [x for x in (RENAMED.get(redact(q_)[0].strip(), q_) for q_ in queries[:7]) if x and "■" not in x]
+    found, failed = await lookup(laws, asked, limit=2)
+    auths.update(found)
+    missing = len(failed)
+    for x in asked:
+        if x not in failed and "law:" + ":".join(normalize_query(x).rsplit(" ", 1)) not in auths:
+            log.warning("질문 채팅 조문 없음: %s", x)
+            missing += 1
     # 번호로 조문을 하나도 못 찾았으면 주제로 한 번 더 찾는다 (12/3 폰 재테스트: 환급·경찰 신고 질문에서 0개)
-    if not auths and hasattr(laws, "search_topic"):
+    if not auths and not failed and hasattr(laws, "search_topic"):  # 연결이 안 되면 더 찾지 않는다
         for law, kws in topic_searches(q):
             try:
                 found = await laws.search_topic(law, kws, limit=3)
@@ -150,18 +183,70 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
                 for a in found:
                     auths.setdefault(a.id, a)
             except Exception as e:
+                missing += 1
                 log.warning("질문 채팅 주제 조회 오류: %s → %s", law, type(e).__name__)
     auth_list = list(auths.values())[:6]
 
     out = await llm.ask(
-        ANSWER_SYSTEM,
-        f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[req.stage] if req.stage else '모름(일반 설명)'}\n앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
+        ANSWER_SYSTEM + rules.PROMPT,
+        f"질문: {q}\n사용자 사건 단계: {STAGE_GUIDE[eff_stage] if eff_stage else '모름(일반 설명)'}\n{('사용자 진행 상황: ' + note + chr(10)) if note else ''}앞선 대화: {hist}\n\n조회된 조문:\n{_authorities_block(auth_list)}",
         AnswerOut,
         max_tokens=2000,
     )
+    allowed = " ".join([q, *hist, *(a.title + " " + a.text for a in auth_list)])
+    cut = korean.is_mixed(out.answer, allowed)
+    out.answer = korean.drop_mixed_sentences(out.answer, allowed) or \
+        "답변 글을 제대로 만들지 못했어요. 같은 질문을 한 번 더 해 주세요."
+    out.suggestions = korean.keep_clean(out.suggestions, allowed)
+    if det:  # 이미 한 일을 다시 묻게 하는 추천 질문을 막고, 진행 상황에 맞는 질문으로 바꾼다
+        out.suggestions = det.suggestions
+    ruled: list[str] = []
+    said = " ".join([q, *hist])
+    if rules.is_trade_text(said):
+        out.answer, _, removed_stop = rules.strip_stop_payment(out.answer, [])
+        if removed_stop:
+            ruled.append(rules.TRADE_STOP_NOTE)
+    user_texts = [*(redact(h.text)[0] for h in req.history[-8:] if h.role == "user"), q]
+    notice = case_state.notice_status(user_texts, stage=req.stage or "")
+    said_no_notice = notice == case_state.NOT_RECEIVED and any(re.search(r"못|안\s*받|없|아직|아니", t) for t in user_texts)
+    civil = case_state.civil_status(user_texts)
+    obj_lines, _, obj_art = rules.objection_facts(auth_list) \
+        if rules.is_objection_case("", "", q) and not said_no_notice else ([], None, None)
+    if obj_art is not None:
+        out.answer, _ = rules.strip_objection_claims(out.answer, [])
+        ruled += obj_lines
     checked = citation_check.check(auth_list, [c.model_dump() for c in out.citations], [], out.answer, [])
-    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply),
-                                 review.pick_articles(auth_list, [c.id for c in checked.citations]))
+    if obj_art is not None and not any(c.id == obj_art.id for c in checked.citations):
+        checked.citations += citation_check.match_from_source(" ".join(obj_lines), [obj_art], 1)
+    if not checked.citations:
+        checked.citations = citation_check.match_from_source(checked.reply, auth_list)
+    rv = await review.run_review(reviewer, q, review.split_sentences(checked.reply, limit=False),
+                                 review.pick_articles(auth_list, [c.id for c in checked.citations]),
+                                 cited_ids=tuple(c.id for c in checked.citations))
+    needs_law = bool(asked) or bool(topic_searches(q))
+    v = verify.verify(max(len(asked), 1) if needs_law else 0, len(auth_list), missing,
+                      len(checked.citations), checked.removed, rv)
+    v.failed_queries = failed
+    if checked.citations and v.law != "failed":  # 화면에 보이는 근거 수와 맞춘다 (조회만 하고 안 쓴 조문은 세지 않음)
+        v.law_count = min(v.law_count, len(checked.citations))
+    checked.reply = rules.mark_unconfirmed(checked.reply, [n.sentence for n in rv.notes])
+    checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or checked.reply
+    if needs_law and v.law != "done":
+        checked.reply = verify.drop_unbacked_deadlines(checked.reply, auth_list) or "법령 확인이 끝나지 않아 기한은 안내하지 않아요."
+    if not needs_law and not auth_list:  # 대조할 것이 없는 일반 안내는 '해당 없음'
+        rv = ReviewResult(status="off")
+        v.review = "none"
+    if cut:
+        v.review, v.overall = "held", "held"
+        checked.reply = f"{checked.reply}\n{korean.INCOMPLETE}".strip()
+        rv = review.mark_incomplete(rv)
+    checked.reply = " ".join(x for x in [checked.reply, *ruled] if x)
+    why = case_state.restitution_block(civil)
+    if why or said_no_notice:  # 상담과 같은 최종 일관성 검사 (사용자가 자기 상황을 말한 경우)
+        checked.reply = consistency.enforce(
+            checked.reply, [], [], [], [], stage="police" if said_no_notice else (req.stage or "trial"), ftype="phishing",
+            notice=notice if said_no_notice else case_state.RECEIVED, civil=civil, procedure=None,
+            said=said, verification=v).reply
     answer = checked.reply + (MY_CASE_TAIL if scope == "my_case" else "")
     return AskResponse(
         answer=answer,
@@ -170,6 +255,8 @@ async def run_ask(req: AskRequest, llm: StructuredLLM, laws: LawSource, reviewer
         scope=scope,  # type: ignore[arg-type]
         removed_claims=checked.removed,
         review=rv,
+        verification=v,
+        suggested_stage=det.stage if det else None,  # type: ignore[arg-type]
     )
 
 

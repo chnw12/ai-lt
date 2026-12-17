@@ -32,6 +32,19 @@ class MlKitTextReader implements TextReader {
   }
 }
 
+/// AI 확인에 실패한 증거의 설명 앞머리 (목록의 상태 표시가 이것으로 구분한다)
+const kAiFailedNote = '서버에 연결하지 못해 AI 확인은 못 했어요';
+
+const kNotSentNote = 'AI 확인은 하지 않았어요 (글을 보내지 않음)';
+
+/// 저장된 증거의 내용 분석 상태 (파일 보관과는 별개)
+String analysisStatus({required String kind, required String note, required bool usable}) {
+  if (kind == '파일') return '내용 분석 안 함';
+  if (note == kNotSentNote) return 'AI 확인 안 함';
+  if (note.startsWith('서버에 연결하지 못해')) return 'AI 확인 실패';
+  return usable ? 'AI 확인 완료' : '증거로 보기 어려움';
+}
+
 /// 증거 한 장의 판정 결과
 class EvidenceVerdict {
   EvidenceVerdict(this.kind, this.note, this.usable, this.readText);
@@ -59,16 +72,23 @@ Future<EvidenceVerdict> checkEvidencePhoto(
   required TextReader reader,
   required GuideApi api,
   Redactor? redactor,
+  /// 보내기 전 확인. 고친 글을 돌려주면 그것만 보내고, null 이면 보내지 않는다.
+  Future<String?> Function(String masked)? confirm,
 }) async {
   final raw = await reader.read(png);
-  final masked = (redactor ?? Redactor()).redact(raw).text;
+  var masked = (redactor ?? Redactor()).redact(raw).text;
   if (!enoughEvidenceText(masked)) {
     return EvidenceVerdict('증거로 보기 어려움', '글자가 거의 없거나 송금·대화 내용이 보이지 않아요', false, masked);
+  }
+  if (confirm != null) {
+    final ok = await confirm(masked);
+    if (ok == null) return EvidenceVerdict('사진 증거', kNotSentNote, true, masked);
+    masked = ok;
   }
   try {
     final r = await api.readEvidence(masked);
     return EvidenceVerdict(r.label, r.note, r.usable, masked);
   } on CounselApiException {
-    return EvidenceVerdict('증거(AI 확인 못 함)', '서버에 연결하지 못해 글자 규칙으로만 확인했어요', true, masked);
+    return EvidenceVerdict('사진 증거', '$kAiFailedNote (글자 규칙으로만 봤어요)', true, masked);
   }
 }

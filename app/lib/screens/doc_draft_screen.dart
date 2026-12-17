@@ -4,21 +4,38 @@ import 'package:flutter/services.dart';
 import '../counsel/counsel_api.dart';
 import '../counsel/redactor.dart';
 import '../docs/doc_templates.dart';
+import '../docs/draft_store.dart';
+import '../widgets/send_preview.dart';
 import '../guide/guide_api.dart';
 import '../summary/pdf_export.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/info_widgets.dart';
+import '../widgets/step_indicator.dart';
 
 /// 서류 초안 만들기 (목업 7번, Doc-Draft.dc.html)
 /// ① 서류 고르기 → ② 상담에서 가져온 내용 확인 + 못 들은 것만 질문 → ③ 초안 → 완료
 /// 처음엔 기기 안에서 양식 틀만 채운다. 5주차: 사용자가 원하면 "AI로 문장 다듬기"(서버 /draft)와 PDF 저장.
 class DocDraftScreen extends StatefulWidget {
   const DocDraftScreen(
-      {super.key, required this.facts, this.notice = false, this.initial, this.api, this.share});
+      {super.key,
+      required this.facts,
+      this.notice = false,
+      this.initial,
+      this.api,
+      this.share,
+      this.store,
+      this.caseId,
+      this.resume});
   final DocFacts facts;
   final GuideApi? api; // 5주차: AI 문장 다듬기
   final Future<void> Function(List<int> bytes, String name)? share; // 테스트용
   final bool notice; // 불송치 등 통지서를 받은 상태
   final DocKind? initial;
+  final DraftStore? store; // 서류함 (없으면 저장 버튼이 안 보인다)
+  final int? caseId;
+  final SavedDraft? resume; // 서류함에서 다시 연 서류
 
   @override
   State<DocDraftScreen> createState() => _DocDraftScreenState();
@@ -29,6 +46,24 @@ enum _S { pick, fill, draft, done }
 class _DocDraftScreenState extends State<DocDraftScreen> {
   _S _step = _S.pick;
   DocKind _doc = DocKind.statement;
+  late String? _procedure = widget.facts.procedure; // 민사/형사 (유형상 헷갈릴 때 사용자가 고른다)
+  String? _civilSuit; // 배상명령: 같은 피해 민사소송 확인 답 ('no' | 'yes' | 'unsure')
+
+  /// 배상명령 신청서를 만들기 전에 막아야 하는 사유. null 이면 진행해도 된다.
+  String? get _restitutionStop {
+    final known = widget.facts.blocked[DocKind.restitution];
+    if (known != null) return known;
+    return switch (_civilSuit) {
+      'yes' => '같은 피해로 민사 손해배상 소송이 법원에 진행 중이면 배상명령은 신청할 수 없어요. '
+          '진행 중인 민사소송에서 배상을 구하시고, 자세한 것은 법원 민원실이나 대한법률구조공단(132)에 확인하세요.',
+      'unsure' => '같은 피해로 진행 중인 민사소송이 있는지 먼저 확인해 주세요. 진행 중이면 배상명령은 신청할 수 없어요. '
+          '법원 민원실이나 대한법률구조공단(132)에 물어볼 수 있어요.',
+      _ => null,
+    };
+  }
+
+  bool get _restitutionGate =>
+      _step == _S.fill && _doc == DocKind.restitution && (_civilSuit != 'no' || _restitutionStop != null);
   final Map<String, List<String>> _ans = {};
   bool _editing = false;
   bool _edited = false;
@@ -39,11 +74,22 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   bool _aiBusy = false;
   bool _aiUsed = false;
   String? _aiNote;
+  String? _beforePolish; // 다듬기 직전 글 (되돌리기용)
+  int? _savedId; // 서류함에 저장된 id
+  bool _dirty = false; // 저장 뒤 고친 곳이 있음
 
   @override
   void initState() {
     super.initState();
-    if (widget.initial != null) {
+    final r = widget.resume;
+    if (r != null) {
+      _doc = r.kind;
+      _step = _S.draft;
+      _text.text = r.body;
+      _edited = true;
+      _aiUsed = r.aiUsed;
+      _savedId = r.id;
+    } else if (widget.initial != null) {
       _doc = widget.initial!;
       _step = _S.fill;
     }
@@ -60,6 +106,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   void _make() => setState(() {
         _aiUsed = false;
         _aiNote = null;
+        _beforePolish = null;
         _step = _S.draft;
         _editing = false;
         _edited = false;
@@ -67,7 +114,31 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         _text.text = draftPlainText(_doc, _paras);
       });
 
+  /// 서류함(폰 안 암호화 DB)에 저장. 이미 저장한 서류면 덮어쓴다.
+  Future<void> _save() async {
+    final store = widget.store;
+    if (store == null) return;
+    try {
+      final id = await store.save(SavedDraft(
+          id: _savedId, caseId: widget.caseId, kind: _doc, body: _text.text, aiUsed: _aiUsed));
+      if (!mounted) return;
+      setState(() {
+        _savedId = id;
+        _dirty = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('서류함에 저장했어요. 폰 안에 암호화되어 보관돼요.')));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('저장하지 못했어요. 다시 해 주세요.')));
+      }
+    }
+  }
+
   void _back() => setState(() {
+        _savedId = null;
+        _dirty = false;
         _step = _S.pick;
         _ans.clear();
         _editing = false;
@@ -132,38 +203,31 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
       setState(() => _aiNote = '보낼 내용이 없어요. 상담에서 이야기하거나 사건 기록을 먼저 적어 주세요.');
       return;
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AI에 이렇게 보낼게요'),
-        content: SingleChildScrollView(
-          child: Text(
-              '${facts.map((f) => '· $f').join('\n')}\n\n이름·연락처·계좌는 ■■■ 로 가렸어요. 이름·사건번호는 보내지 않아요.',
-              style: const TextStyle(fontSize: 13, height: 1.5)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('그만두기')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('보내기')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    final shown = await confirmSend(context, facts.map((f) => f.replaceAll('\n', ' ')).join('\n'));
+    if (shown == null || !mounted) return;
+    final sending = shown.split('\n').where((x) => x.trim().isNotEmpty).take(40).toList();
     setState(() {
       _aiBusy = true;
       _aiNote = null;
     });
     try {
       final res = await (widget.api ?? GuideApi())
-          .draft(_doc.name, facts, amount: widget.facts.amount);
+          .draft(_doc.name, sending, amount: widget.facts.amount);
       final paras = _paras;
       final headN = _doc == DocKind.statement ? 2 : 3;
       final head = paras.take(headN).map((p) => p.plain);
       final end = paras.skip(paras.length - 2).map((p) => p.plain);
       final extra = _doc == DocKind.plea ? ['존경하는 재판장님께'] : const <String>[];
       if (!mounted) return;
+      if (res.paragraphs.every((x) => x.trim().isEmpty)) {
+        setState(() => _aiNote = 'AI가 빈 답을 보냈어요. 쓰던 글은 그대로 뒀어요.');
+        return;
+      }
       setState(() {
+        _beforePolish = _text.text;
         _text.text = '${_doc.title}\n\n${[...head, ...extra, ...res.paragraphs, ...end].join('\n\n')}';
         _edited = true;
+        _dirty = true;
         _aiUsed = true;
         _checked = false;
         _aiNote = [
@@ -172,34 +236,55 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ].join('\n');
       });
     } on CounselApiException catch (e) {
-      if (mounted) setState(() => _aiNote = '${e.message}\n지금 초안은 그대로 써도 돼요.');
+      if (mounted) setState(() => _aiNote = '${e.message}\n쓰던 글은 그대로 뒀어요.');
+    } catch (_) {
+      if (mounted) setState(() => _aiNote = 'AI 다듬기에 실패했어요. 쓰던 글은 그대로 뒀어요.');
     } finally {
       if (mounted) setState(() => _aiBusy = false);
     }
   }
 
-  String get _stepLabel => switch (_step) {
-        _S.pick => '1/3 고르기',
-        _S.fill => '2/3 확인',
-        _S.draft => '3/3 초안',
-        _S.done => '완료',
-      };
+  /// 고친 글이 저장되지 않은 채 나가려 하면 한 번 물어본다
+  bool get _unsaved => _step == _S.draft && _edited && (_savedId == null || _dirty);
+
+  Future<void> _confirmLeave() async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('나가면 고친 내용이 사라져요'),
+        content: Text(widget.store == null ? '이 서류는 아직 저장되지 않았어요.' : '서류함에 저장해 두면 나중에 다시 열 수 있어요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, 'stay'), child: const Text('계속 쓰기')),
+          if (widget.store != null)
+            TextButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('저장하고 나가기')),
+          TextButton(onPressed: () => Navigator.pop(c, 'leave'), child: const Text('그냥 나가기')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (r == 'save') await _save();
+    if (!mounted) return;
+    if (r == 'leave' || (r == 'save' && !_dirty)) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Px.paper,
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Text(_step == _S.pick ? '서류 초안 만들기' : _doc.label),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-                child: Text(_stepLabel, style: const TextStyle(fontSize: 12, color: Px.sub))),
-          ),
-        ],
       ),
       body: Column(children: [
+        if (_step != _S.done)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 10, 24, 4),
+            child: StepIndicator(current: switch (_step) { _S.pick => 0, _S.fill => 1, _ => 2 }),
+          ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
@@ -210,7 +295,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: switch (_step) {
                     _S.pick => _pick(),
-                    _S.fill => _fill(),
+                    _S.fill => _restitutionGate ? _restitutionCheck() : _fill(),
                     _S.draft => _draft(),
                     _S.done => _done(),
                   },
@@ -221,12 +306,23 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ),
         _bottom(),
       ]),
-    );
+    ));
+  }
+
+  /// 받침이 있으면 '이라', 없으면 '라' (재판 중 → 이라, 통지서를 받은 상태 → 라)
+  static String _iRa(String s) {
+    final c = s.runes.isEmpty ? 0 : s.runes.last;
+    final hasBatchim = c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 != 0;
+    return hasBatchim ? '이라' : '라';
   }
 
   // ① 고르기
   List<Widget> _pick() {
-    final rec = recommendedDocs(widget.facts.stage, notice: widget.notice);
+    final reco = recommendDocs(widget.facts.stage,
+        notice: widget.notice, fraudType: widget.facts.fraudType, procedure: _procedure);
+    final rec = reco.docs.difference(widget.facts.blocked.keys.toSet());
+    if (reco.ask) return _askProcedure();
+    if (_procedure == 'civil' && rec.isEmpty) return _civilNote();
     final order = [
       ...DocKind.values.where(rec.contains),
       ...DocKind.values.where((k) => !rec.contains(k))
@@ -238,7 +334,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           TextSpan(
               text: widget.notice ? '통지서를 받은 상태' : widget.facts.stage.label,
               style: const TextStyle(fontWeight: FontWeight.bold)),
-          const TextSpan(text: '라 맨 위 서류를 먼저 추천해요.'),
+          TextSpan(text: '${_iRa(widget.notice ? '통지서를 받은 상태' : widget.facts.stage.label)} 맨 위 서류를 먼저 추천해요.'),
         ]),
         style: const TextStyle(fontSize: 15, height: 1.6),
       ),
@@ -249,6 +345,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           child: PixelButton(
             onTap: () => setState(() {
               _doc = k;
+              _civilSuit = null;
               _ans.clear();
               _step = _S.fill;
             }),
@@ -258,14 +355,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
                 Expanded(
                     child: Text(k.label,
                         style: const TextStyle(fontFamily: Px.title, fontSize: 20, color: Px.ink))),
-                if (rec.contains(k))
-                  Container(
-                    color: Px.blue,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: const Text('지금 단계 추천',
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
-                  ),
+                if (rec.contains(k)) const StatusBadge('지금 단계 추천'),
               ]),
               const SizedBox(height: 4),
               Text(k.when, style: const TextStyle(fontSize: 13, color: Px.sub, height: 1.5)),
@@ -276,6 +366,75 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           '대한법률구조공단(132)에 물어보세요.'),
     ];
   }
+
+  List<Widget> _restitutionCheck() {
+    final stop = _restitutionStop;
+    if (stop != null) {
+      return [
+        const Text('배상명령 신청서는 지금 만들지 않아요', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        Text(stop, style: const TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 14),
+        SecondaryButton(label: '다른 서류 보기', onPressed: () => setState(() {
+              _civilSuit = null;
+              _back();
+            })),
+      ];
+    }
+    return [
+      const Text('만들기 전에 하나만 확인할게요.\n같은 피해(같은 돈)를 돌려 달라는 민사소송이나 지급명령이 법원에 진행 중인가요?',
+          style: TextStyle(fontSize: 15, height: 1.6)),
+      const SizedBox(height: 12),
+      for (final (v, t) in const [
+        ('no', '아니요 (없거나, 준비만 하고 있거나, 다른 피해예요)'),
+        ('yes', '네, 같은 피해로 진행 중이에요'),
+        ('unsure', '잘 모르겠어요'),
+      ])
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: PixelButton(
+            onTap: () => setState(() => _civilSuit = v),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            child: Text(t, style: const TextStyle(fontSize: 15, height: 1.5)),
+          ),
+        ),
+    ];
+  }
+
+  /// 민사인지 형사인지 모를 때: 서류를 정하기 전에 먼저 묻는다 (유형만으로 단정하지 않는다)
+  List<Widget> _askProcedure() => [
+        const Text('어떤 절차로 진행 중인가요?\n민사와 형사는 필요한 서류가 달라서 먼저 여쭤봐요.',
+            style: TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 12),
+        for (final (v, t, d) in const [
+          ('civil', '민사 (돈 돌려받는 소송·지급명령)', '상대에게 빌려준 돈·보증금을 돌려 달라고 법원에 신청하는 절차'),
+          ('criminal', '형사 (경찰 고소·형사재판)', '사기 혐의로 고소했거나 형사재판 중인 절차'),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: PixelButton(
+              onTap: () => setState(() => _procedure = v),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(t, style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
+                const SizedBox(height: 4),
+                Text(d, style: const TextStyle(fontSize: 13, color: Px.sub, height: 1.5)),
+              ]),
+            ),
+          ),
+        _note('잘 모르겠다면 지금은 서류를 정하지 않아도 돼요. 상담에서 지급명령·소송 같은 절차를 먼저 확인해 보세요.'),
+      ];
+
+  List<Widget> _civilNote() => [
+        const Text('민사 절차에는 이 앱이 만드는 서류 초안이 없어요.\n탄원서·배상명령 신청서는 형사재판에서만 쓰는 서류예요.',
+            style: TextStyle(fontSize: 15, height: 1.6)),
+        const SizedBox(height: 12),
+        _note('지급명령·소액 소송·강제집행은 상담 답변의 안내를 따르고, 신청서는 법원 전자소송(ecfs.scourt.go.kr)에서 작성해요. '
+            '대한법률구조공단(132)에서 무료 상담도 받을 수 있어요.'),
+        TextButton(
+            onPressed: () => setState(() => _procedure = 'criminal'),
+            child: const Text('형사 고소·재판도 함께 하고 있어요')),
+      ];
 
   // ② 확인 + 질문
   List<Widget> _fill() {
@@ -288,9 +447,12 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             decoration:
                 const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFC9C3B5)))),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('✓ $k', style: const TextStyle(fontSize: 13, color: Px.sub)),
+              Flexible(
+                  flex: 2,
+                  child: Text('✓ $k', style: const TextStyle(fontSize: 13, color: Px.sub))),
               const SizedBox(width: 10),
               Expanded(
+                  flex: 3,
                   child: Text(v,
                       textAlign: TextAlign.right,
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
@@ -364,7 +526,10 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   List<Widget> _draft() => [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(color: Px.warn, border: Border.all(color: Px.ink, width: 2)),
+          decoration: BoxDecoration(
+              color: AppColors.warning,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(12)),
           child: const Text.rich(
             TextSpan(children: [
               TextSpan(text: '상담 내용으로 만든 '),
@@ -414,7 +579,11 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
             controller: _text,
             minLines: 14,
             maxLines: null,
-            onChanged: (_) => _edited = true,
+            onChanged: (_) => setState(() {
+              _edited = true;
+              _dirty = true;
+              _checked = false;
+            }),
             style: const TextStyle(fontSize: 13, height: 1.7),
             decoration: const InputDecoration(
               filled: true,
@@ -429,30 +598,31 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
         ],
         const SizedBox(height: 10),
         if (!_editing)
-          PixelButton(
-            onTap: _aiBusy ? null : _polish,
-            color: Px.blueSoft,
-            minHeight: 44,
-            shadow: 0,
-            alignment: Alignment.center,
-            child: Text(
-                _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
-                style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
-          ),
+          SecondaryButton(
+              label: _aiBusy ? 'AI가 다듬는 중...' : (_aiUsed ? 'AI로 다시 다듬기' : 'AI로 문장 다듬기 (선택)'),
+              icon: Icons.auto_fix_high_rounded,
+              onPressed: _aiBusy ? null : _polish),
+        if (_beforePolish != null && !_aiBusy)
+          SecondaryButton(
+              label: '다듬기 전 글로 되돌리기',
+              icon: Icons.undo_rounded,
+              onPressed: () => setState(() {
+                    _text.text = _beforePolish!;
+                    _beforePolish = null;
+                    _dirty = true;
+                    _checked = false;
+                    _aiNote = '다듬기 전 글로 되돌렸어요.';
+                  })),
         if (_aiNote != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(_aiNote!, style: const TextStyle(fontSize: 12, color: Px.red, height: 1.5)),
           ),
         const SizedBox(height: 10),
-        PixelButton(
-          onTap: () => setState(() => _editing = !_editing),
-          minHeight: 44,
-          shadow: 0,
-          alignment: Alignment.center,
-          child: Text(_editing ? '고치기 끝' : '직접 고치기',
-              style: const TextStyle(fontFamily: Px.title, fontSize: 18, color: Px.ink)),
-        ),
+        SecondaryButton(
+            label: _editing ? '고치기 끝' : '직접 고치기',
+            icon: Icons.edit_outlined,
+            onPressed: () => setState(() => _editing = !_editing)),
         const SizedBox(height: 10),
         _expander('이 초안은 어떻게 만들었나요?', _showWhy, () => setState(() => _showWhy = !_showWhy)),
         if (_showWhy)
@@ -505,7 +675,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               border: line == null ? null : Border(bottom: BorderSide(color: line, width: 2))),
           child: Text(name, style: const TextStyle(fontSize: 12)),
         ),
-        Text(' $what', style: const TextStyle(fontSize: 12, color: Px.sub)),
+        Flexible(child: Text(' $what', style: const TextStyle(fontSize: 12, color: Px.sub))),
       ]);
 
   // 완료
@@ -544,14 +714,7 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
   Widget _bottom() {
     final children = <Widget>[];
     if (_step == _S.fill) {
-      children.add(PixelButton(
-        onTap: _make,
-        color: Px.blue,
-        minHeight: 48,
-        alignment: Alignment.center,
-        child: const Text('초안 만들기',
-            style: TextStyle(fontFamily: Px.title, fontSize: 19, color: Colors.white)),
-      ));
+      children.add(PrimaryButton(label: '초안 만들기', onPressed: _make));
     }
     if (_step == _S.draft) {
       children.addAll([
@@ -559,52 +722,39 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
           onTap: () => setState(() => _checked = !_checked),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
-              width: 28,
-              height: 28,
+              width: 32,
+              height: 32,
               child: Checkbox(
                 value: _checked,
                 onChanged: (v) => setState(() => _checked = v ?? false),
-                shape: const RoundedRectangleBorder(),
-                side: const BorderSide(color: Px.ink, width: 2),
               ),
             ),
             const SizedBox(width: 6),
             const Expanded(
               child: Padding(
-                padding: EdgeInsets.only(top: 4),
-                child:
-                    Text('내가 직접 읽었고, 사실과 다른 부분은 고쳤어요', style: TextStyle(fontSize: 13, height: 1.5)),
+                padding: EdgeInsets.only(top: 6),
+                child: Text('내가 직접 읽었고, 사실과 다른 부분은 고쳤어요',
+                    style: TextStyle(fontSize: 14, height: 1.5)),
               ),
             ),
           ]),
         ),
         const SizedBox(height: 8),
+        PrimaryButton(
+            label: 'PDF로 내려받기',
+            icon: Icons.picture_as_pdf_outlined,
+            onPressed: _checked ? _pdf : null),
+        const SizedBox(height: 8),
         Row(children: [
-          Expanded(
-            child: PixelButton(
-              onTap: _checked ? _pdf : null,
-              color: _checked ? Px.blue : const Color(0xFFC9C3B5),
-              minHeight: 48,
-              shadow: 0,
-              alignment: Alignment.center,
-              child: Text('PDF로 내려받기',
-                  style: TextStyle(
-                      fontFamily: Px.title,
-                      fontSize: 18,
-                      color: _checked ? Colors.white : const Color(0xFF6B6F80))),
-            ),
-          ),
-          const SizedBox(width: 8),
-          PixelButton(
-            onTap: _checked ? _copy : null,
-            minHeight: 48,
-            shadow: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            alignment: Alignment.center,
-            child: Text('글 복사',
-                style: TextStyle(
-                    fontFamily: Px.title, fontSize: 18, color: _checked ? Px.ink : Px.faint)),
-          ),
+          Expanded(child: SecondaryButton(label: '글 복사', onPressed: _checked ? _copy : null)),
+          if (widget.store != null) ...[
+            const SizedBox(width: 8),
+            Expanded(
+                child: SecondaryButton(
+                    label: (_savedId != null && !_dirty) ? '저장됨' : '서류함 저장',
+                    icon: Icons.inventory_2_outlined,
+                    onPressed: (_savedId != null && !_dirty) ? null : _save)),
+          ],
         ]),
       ]);
     }
@@ -617,22 +767,29 @@ class _DocDraftScreenState extends State<DocDraftScreen> {
               _S.draft => '처음부터 다시 만들기',
               _ => '다른 서류 고르기',
             },
-            style: const TextStyle(fontSize: 13, color: Px.sub)),
+            style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
       ));
     } else {
       children.add(const Text('초안은 내가 고치고 직접 내는 서류예요 · 대신 제출하지 않아요',
-          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Px.sub)));
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppColors.textSecondary)));
     }
+    // 키보드가 올라와 글을 고치는 중에는 아래 막대를 접어 글 칸이 보이게 한다
+    if (_step == _S.draft && MediaQuery.viewInsetsOf(context).bottom > 0) return const SizedBox.shrink();
+    // 큰 글자·작은 폰에서도 막대가 화면을 다 먹지 않도록 높이를 제한하고 넘치면 스크롤
+    final maxH = MediaQuery.sizeOf(context).height * 0.45;
     return SafeArea(
       top: false,
       child: Container(
         decoration: const BoxDecoration(
-            color: Colors.white, border: Border(top: BorderSide(color: Px.ink, width: 3))),
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children),
+            color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.divider))),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: SingleChildScrollView(
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children),
+        ),
       ),
     );
   }

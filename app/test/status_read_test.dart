@@ -80,6 +80,8 @@ void main() {
       }),
     );
     await t.pumpWidget(_app(FollowupScreen(stage: CaseStage.prosecution, api: api)));
+    await t.scrollUntilVisible(find.text('내 사건 조회 열기'), 200,
+        scrollable: find.byType(Scrollable).first);
     await t.tap(find.text('내 사건 조회 열기'));
     await t.pumpAndSettle();
     expect(find.text('법원 나의 사건검색 열기'), findsOneWidget);
@@ -89,6 +91,9 @@ void main() {
     await t.ensureVisible(find.text('결과 찾기'));
     await t.pumpAndSettle();
     await t.tap(find.text('결과 찾기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(sent['text'], isNot(contains('5678')));
     expect(find.text('불기소 처분'), findsOneWidget);
@@ -112,6 +117,8 @@ void main() {
           })),
     );
     await t.pumpWidget(_app(FollowupScreen(stage: CaseStage.police, api: api)));
+    await t.scrollUntilVisible(find.text('내 사건 조회 열기'), 200,
+        scrollable: find.byType(Scrollable).first);
     await t.tap(find.text('내 사건 조회 열기'));
     await t.pumpAndSettle();
     await t.ensureVisible(find.byType(TextField));
@@ -120,6 +127,9 @@ void main() {
     await t.ensureVisible(find.text('결과 찾기'));
     await t.pumpAndSettle();
     await t.tap(find.text('결과 찾기'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('보내기'));
     await t.pumpAndSettle();
     expect(find.text('결과를 찾지 못했어요'), findsOneWidget);
   });

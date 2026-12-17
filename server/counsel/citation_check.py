@@ -23,8 +23,29 @@ _AGENCY_SUBJECT = re.compile(r"^\s*(?:[①-⑳]|\d+\.)?\s*(사법경찰관|검�
 _BANNED = re.compile(r"(무조건|반드시\s*(?:이길|승소|돌려받)|승소할\s*(?:거|것)|100\s*%|확실히\s*(?:이길|처벌))")
 
 
+# 인용 대조에서 무시하는 것: 한자 병기 "물적(物的)", 개정 표시 "<개정 …>", 가운뎃점·따옴표 모양, 끝 마침표
+_NOISE = re.compile(r"\([\u3400-\u4dbf\u4e00-\u9fff·ㆍ\s]+\)|<[^>]*>|[·ㆍ‧\"'“”‘’「」]")
+
+
 def _norm(s: str) -> str:
-    return _WS.sub("", s)
+    return _WS.sub("", _NOISE.sub("", s)).rstrip(".")
+
+
+def match_from_source(answer: str, authorities: list[Authority], limit: int = 2) -> list[Citation]:
+    """AI 가 옮긴 인용이 모두 탈락했을 때: 답과 낱말이 3개 이상 겹치는 조문 문장을 원문 그대로 근거로 붙인다.
+    답에 맞는 문장이 없으면 아무것도 붙이지 않는다."""
+    words = {w for w in re.findall(r"[가-힣]{2,}", answer)}
+    picks: list[tuple[int, Citation]] = []
+    for a in authorities:
+        best, score = "", 2
+        for s in re.split(r"(?<=[다\]])\.\s+|\n+|(?=[②③④⑤])", a.text):
+            s = re.sub(r"<[^>]*>", "", s).strip()
+            n = sum(1 for w in words if w in s)
+            if n > score and len(s) > 15:
+                best, score = s, n
+        if best:
+            picks.append((score, Citation(id=a.id, title=a.title, quote=best[:300], url=a.url)))
+    return [c for _, c in sorted(picks, key=lambda x: -x[0])[:limit]]
 
 
 @dataclass
@@ -65,7 +86,8 @@ def check(
             or not value
             or not re.search(r"\d", value)
             or not sentence
-            or _norm(value) not in _norm(sentence)
+            # 조문 글자 그대로. 숫자 중간부터 맞는 것(13일 안의 "3일")은 안 됨
+            or not re.search(r"(?<![\d,])" + r"\s*".join(map(re.escape, _norm(value))), sentence)
             or _norm(sentence) not in _norm(a.text)
             or _AGENCY_SUBJECT.search(sentence)
         ):

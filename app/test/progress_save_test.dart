@@ -73,9 +73,13 @@ Future<CaseRepository> _readStatus(WidgetTester t) async {
   await _tap(t, find.text('말하기'));
   await _tap(t, find.text('맞아요, 확인 맡기기'));
   await _tap(t, find.text('결과나 통지서를 받았어요'));
+  await _tap(t, find.text('받은 결과 고르기'));
+  await t.scrollUntilVisible(find.text('내 사건 조회 열기'), 200,
+      scrollable: find.byType(Scrollable).first);
   await _tap(t, find.text('내 사건 조회 열기'));
   await t.enterText(find.byType(TextField), _table);
   await _tap(t, find.text('결과 찾기'));
+  await _tap(t, find.text('보내기'));
   expect(find.text('변론이 끝나고 선고를 기다리는 중이에요'), findsOneWidget);
   return repo;
 }

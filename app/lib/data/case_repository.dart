@@ -1,5 +1,6 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
+import '../docs/draft_store.dart';
 import '../evidence/evidence_store.dart';
 import 'models.dart';
 
@@ -12,12 +13,16 @@ class CaseRepository {
   /// 증거 사진·파일 보관 (같은 암호화 DB)
   EvidenceStore get evidence => EvidenceStore(_db);
 
+  /// 서류함 (쓰던 서류 초안, 같은 암호화 DB)
+  DraftStore get drafts => DraftStore(_db);
+
   /// 새 사건이면 추가, 있던 사건이면 덮어쓴다. 타임라인·증거는 통째로 바꾼다.
   /// 저장된 사건 id 를 돌려준다.
   Future<int> save(CaseBundle bundle) async {
     return _db.transaction((txn) async {
       final record = bundle.record.copyWith(updatedAt: DateTime.now());
       int caseId;
+      var keepAuto = <Map<String, Object?>>[];
       if (record.id == null) {
         caseId = await txn.insert('cases', record.toMap());
       } else {
@@ -29,6 +34,9 @@ class CaseRepository {
         }
         await txn.delete('timeline_events',
             where: 'case_id = ?', whereArgs: [caseId]);
+        // 보관함이 자동으로 만든 항목은 화면에 오래된 목록이 남아 있어도 잃지 않게 다시 넣는다
+        keepAuto = await txn.query('evidence_items',
+            where: 'case_id = ? AND note = ?', whereArgs: [caseId, EvidenceStore.kAutoNote]);
         await txn.delete('evidence_items',
             where: 'case_id = ?', whereArgs: [caseId]);
       }
@@ -39,6 +47,16 @@ class CaseRepository {
       for (final e in bundle.evidence) {
         final m = e.toMap(caseId)..remove('id');
         await txn.insert('evidence_items', m);
+      }
+      final labels = bundle.evidence.map((e) => e.label).toSet();
+      for (final r in keepAuto) {
+        if (labels.contains(r['label'])) continue;
+        await txn.insert('evidence_items', {
+          'case_id': caseId,
+          'label': r['label'],
+          'note': r['note'],
+          'have': r['have'],
+        });
       }
       return caseId;
     });

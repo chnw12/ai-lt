@@ -29,6 +29,8 @@ import httpx
 from pydantic import BaseModel
 
 from .citation_check import _ARTICLE_REF, _norm
+from .korean import KOREAN_ONLY, is_mixed
+from .llm import remaining as time_left
 from .law_source import Authority
 from .redact import redact
 from .schemas import ReviewNote, ReviewResult
@@ -49,8 +51,8 @@ _NO_ARTICLE_OK = {"overclaim", "no_basis", "other"}
 
 # Groq 무료는 분당 8천 토큰(보낸 글 + 답 최대 길이를 합쳐 셈). 한 번에 3천 안쪽으로 작게 보내야 분당 두세 번은 돈다.
 # (12/3 폰 재테스트: 5조문·12문장·1500토큰으로 보내 연달아 누르면 매번 "사용량이 꽉 참")
-MAX_ARTICLES = 4
-ARTICLE_CHARS = 320
+MAX_ARTICLES = 3
+ARTICLE_CHARS = 600
 MAX_SENTENCES = 8
 MAX_OUT_TOKENS = 700
 REVIEW_BUDGET_SEC = 12.0  # 교차검토는 이 시간 안에 못 끝내면 건너뛴다 (답이 늦어지지 않게)
@@ -92,6 +94,7 @@ class _CheckOut(BaseModel):
 REVIEW_SYSTEM = """너는 한국 법률 절차 안내 답변을 깐깐하게 보는 교차검토자다. 번호 붙은 답변 문장을 '조문' 원문과 대조한다.
 checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마다:
 - basis: 그 문장을 직접 뒷받침하는 조문의 [id=...] 값(예: A1). 없으면 "".
+- 조문은 긴 글에서 관련 부분만 뽑은 것이다(…로 잘림). 문장이 조문 어느 항(항·호)에서든 뒷받침되면 ok 다. 조문에 적힌 예외·방법(예: 증인으로 나온 피해자가 말로 신청)도 뒷받침으로 본다.
 - verdict: 아래에 하나라도 해당하면 "issue", 아니면 "ok"(error_type="none", fix="").
   no_basis: 기간·숫자·기관·권리·절차를 말하는데 basis 조문에서 확인 안 됨
   wrong_article: 조문은 있으나 대상·절차·주체가 달라 결론을 뒷받침 못 함
@@ -99,8 +102,8 @@ checks 에 모든 문장을 번호 순서대로 하나씩 넣는다. 문장마�
   outdated: 조문 원문과 다른 옛 내용(기한 숫자, 바뀐 기관 이름)
   overclaim: 처벌·피해금 회수 같은 결과를 단정·과장
   other: 그 밖에 사실과 다름
-  확신이 없으면 issue. 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
-- fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지."""
+  조문 글에서 직접 찾을 수 없고 반대되는 내용이 있을 때만 issue 로 한다(확신이 없다고 모두 issue 로 하지 않는다). 단 "규정을 찾지 못했어요", "기관에 문의하세요", 공감·인사, 일반 행동 안내, 사용자가 이미 말한 사실·날짜, 일정을 확인하거나 기록을 정리하라는 할 일은 ok.
+- fix: issue 일 때 고친 한 문장. 쉬운 존댓말, 조문에 있는 내용만, 결과 단정 금지.""" + KOREAN_ONLY
 
 
 class Reviewer(Protocol):
@@ -194,7 +197,7 @@ def _log_http(r: httpx.Response, label: str, body: dict) -> None:
     log.warning("교차검토 HTTP %s [%s] 보낸글자 %s, 최대출력 %s, 남은토큰 %s/%s, retry-after %s: %s",
                 r.status_code, label, size, body.get("max_tokens"),
                 h.get("x-ratelimit-remaining-tokens", "?"), h.get("x-ratelimit-limit-tokens", "?"),
-                h.get("retry-after", "?"), _err_msg(r).replace("\n", " "))
+                h.get("retry-after", "?"), redact(_err_msg(r))[0].replace("\n", " "))
 
 
 class OpenAICompatReviewer:
@@ -227,10 +230,10 @@ class OpenAICompatReviewer:
         ladder: list[tuple[str, dict]] = [
             ("strict+옵션", {**base, "temperature": 0, "response_format": strict, **self._extra}),
             ("strict", {**base, "temperature": 0, "response_format": strict}),
-            ("느슨한 스키마", {**base, "response_format": loose}),
+            ("느슨한 스키마", {**base, "temperature": 0, "response_format": loose}),
             ("JSON 모드", {**base, "messages": [
                 {"role": "system", "content": REVIEW_SYSTEM + "\n\n" + _JSON_SHAPE}, base["messages"][1]],
-                "response_format": {"type": "json_object"}}),
+                "temperature": 0, "response_format": {"type": "json_object"}}),
         ]
         start = self._works_from if self._works_from is not None else 0
         headers = {"Authorization": f"Bearer {self._key}"}
@@ -266,12 +269,16 @@ class OpenAICompatReviewer:
             content = _THINK.sub("", content).strip()
             if content.startswith("```"):
                 content = content.strip("`").removeprefix("json").strip()
-            out = _CheckOut.model_validate_json(content).to_review()
+            parsed = _CheckOut.model_validate_json(content)
+            out = parsed.to_review()
+            # 문장을 다 판정하지 않았는데 지적도 없으면 "통과"가 아니다
+            if not out.issues and {c.n for c in parsed.checks} < set(range(1, len(sentences) + 1)):
+                raise ValueError("incomplete")
             for it in out.issues:  # A1 → 진짜 조문 id
                 it.article_id = alias.get(it.article_id.strip(), it.article_id)
             return out
         except Exception:
-            log.warning("교차검토 응답 모양 불일치: %s", (r.text or "")[:200].replace("\n", " "))
+            log.warning("교차검토 응답 모양 불일치 (%s자)", len(r.text or ""))
             raise ReviewUnavailable("검토 AI 응답 모양이 맞지 않았어요") from None
 
 
@@ -296,6 +303,17 @@ def make_reviewer(provider: str | None = None) -> Reviewer | NoReviewer:
     return OpenAICompatReviewer(name, key, model, base, extra)
 
 
+class OutOfTime:
+    """상담 마감이 다 돼 갈 때. 검토 AI 를 부르지 않고 '검토 보류'로 답을 내보낸다."""
+
+    def __init__(self, inner) -> None:
+        self.name = getattr(inner, "name", "")
+        self._off = isinstance(inner, NoReviewer) or inner is None
+
+    async def review(self, question, sentences, auths):
+        raise ReviewUnavailable("답변 시간이 길어져 이번에는 검토를 건너뛰었어요")
+
+
 class _MissingKey:
     """키를 아직 안 넣었을 때. 답은 그대로 나가고 '검토 보류'만 뜬다."""
 
@@ -311,16 +329,31 @@ class _MissingKey:
 _SPLIT = re.compile(r"(?<=[.!?。])\s+|\n+")
 
 
-def split_sentences(reply: str, todo: list[str] | None = None) -> list[str]:
+def split_sentences(reply: str, todo: list[str] | None = None, *, limit: bool = True) -> list[str]:
     out = [s.strip() for s in _SPLIT.split(reply) if s and s.strip()]
     out += [t.strip() for t in (todo or []) if t.strip()]
-    return out[:MAX_SENTENCES]
+    return out[:MAX_SENTENCES] if limit else out
+
+
+def _excerpt(text: str, sentences: list[str], limit: int) -> str:
+    """조문이 길면 앞부분만 자르지 않고, 답변 문장과 겹치는 낱말이 가장 많은 구간을 보낸다.
+    (12/13: 소촉법 제26조의 '말로 신청' 부분이 잘려 검토 AI 가 '근거 없음'으로 표시함)"""
+    t = " ".join(text.split())
+    if len(t) <= limit:
+        return t
+    words = {w for s in sentences for w in re.findall(r"[가-힣]{2,}", s)}
+    best, best_i = -1, 0
+    for i in range(0, len(t) - limit + 1, 40):
+        score = sum(1 for w in words if w in t[i:i + limit])
+        if score > best:
+            best, best_i = score, i
+    return ("…" if best_i else "") + t[best_i:best_i + limit] + ("…" if best_i + limit < len(t) else "")
 
 
 def pick_articles(auths: list[Authority], cited_ids: list[str]) -> list[Authority]:
     """인용된 조문 먼저, 나머지는 남는 자리만큼"""
     by = {a.id: a for a in auths}
-    first = [by[i] for i in cited_ids if i in by]
+    first = [by[i] for i in dict.fromkeys(cited_ids) if i in by]
     rest = [a for a in auths if a.id not in cited_ids]
     return (first + rest)[:MAX_ARTICLES]
 
@@ -331,22 +364,29 @@ def _alias(auths: list[Authority]) -> dict[str, str]:
 
 
 def _review_input(question: str, sentences: list[str], auths: list[Authority]) -> str:
-    arts = "\n".join(f"[id=A{i}] {a.title}: {' '.join(a.text.split())[:ARTICLE_CHARS]}"
+    arts = "\n".join(f"[id=A{i}] {a.title}: {_excerpt(a.text, sentences, ARTICLE_CHARS)}"
                      for i, a in enumerate(auths, 1)) or "(조문 없음)"
     lines = "\n".join(f"{i}. {redact(s)[0][:220]}" for i, s in enumerate(sentences, 1))
     return f"사용자 질문: {redact(question)[0][:200]}\n\n답변 문장:\n{lines}\n\n조문:\n{arts}"
 
 
-_NOT_CLAIM = re.compile(r"(일정|기록|날짜|대화 내용).*(확인|정리|보관)|기다리|군요$|셨죠$")
+# 생략은 전체 문장이 단순 안내일 때만 허용한다. 모호한 문장은 검토한다.
+_ROUTINE = re.compile(
+    r"안녕하세요|감사합니다|많이 놀라셨겠어요|통지서를 받으셨군요|"
+    r"(?:추가 )?(?:증거|자료|대화 내용|이체 내역|송금 내역)(?:를|을)? "
+    r"(?:정리하기|보관하기|저장하기|캡처하기)|"
+    r"통지서의 불송치 이유 확인하기|이의신청서를 낼 곳 확인하기"
+)
+_PRIORITY = re.compile(
+    r"\d|기한|기간|까지|이내|시효|기일|송달|통지|제출|신청|고소|신고|정지|환급|"
+    r"민사|형사|피해구제|항고|불송치|기소|배상|법원|경찰|검찰|공소청|불가|반드시|의무"
+)
 _LATIN_WORD = re.compile(r"[A-Za-z]{4,}")
 
 
 def is_legal_claim(sentence: str) -> bool:
-    """법적 주장이 아닌 문장(일정 확인·기록 정리 같은 할 일, 공감·기다리라는 말)은 교차검토에서 뺀다."""
     t = sentence.strip().rstrip(".! ")
-    if t.endswith("기"):  # "…확인하기", "…정리해두기" 같은 할 일 한 줄
-        return False
-    return not _NOT_CLAIM.search(t)
+    return bool(t) and not _ROUTINE.fullmatch(t)
 
 
 def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
@@ -359,22 +399,40 @@ def _strip_unknown_refs(text: str, auths: list[Authority]) -> str:
     return _ARTICLE_REF.sub(repl, text)
 
 
-async def run_review(reviewer, question: str, sentences: list[str], auths: list[Authority]) -> ReviewResult:
+def mark_incomplete(r: ReviewResult) -> ReviewResult:
+    """답에서 글을 뺐으면 남은 글만 본 "통과"를 통과로 보이지 않는다."""
+    if r.status not in ("passed", "partial", "skipped"):
+        return r
+    return ReviewResult(status="pending", reviewer=r.reviewer, reason="외국어가 섞여 뺀 글이 있어 전체를 확인하지 못했어요")
+
+
+async def run_review(reviewer, question: str, sentences: list[str], auths: list[Authority], *,
+                     cited_ids: tuple[str, ...] = ()) -> ReviewResult:
     """검토 AI 를 부르고, 받은 지적을 서버가 다시 대조한다. 절대 예외를 밖으로 던지지 않는다."""
     if isinstance(reviewer, NoReviewer) or reviewer is None:
         return ReviewResult(status="off")
-    sentences = [x for x in sentences if is_legal_claim(x)]
+    sentences = list(dict.fromkeys(x.strip() for x in sentences if is_legal_claim(x)))
     if not sentences:
-        return ReviewResult(status="passed", reviewer=reviewer.name)
+        return ReviewResult(status="skipped", reason="검토할 법률 문장이 없어요")
+    omitted = len(sentences) > MAX_SENTENCES or bool(set(cited_ids) - {a.id for a in auths})
+    if len(sentences) > MAX_SENTENCES:
+        sentences.sort(key=lambda x: not _PRIORITY.search(x))
+        sentences = sentences[:MAX_SENTENCES]
+    if any(len(redact(x)[0]) > 220 for x in sentences):
+        omitted = True
     if not auths:  # 대조할 조문이 없으면 "문제 없음"이라고 할 수 없다
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="법제처에서 대조할 조문을 찾지 못해 검토하지 않았어요")
     try:
-        out = await asyncio.wait_for(reviewer.review(question, sentences, auths), REVIEW_BUDGET_SEC)
+        left = time_left()
+        budget = REVIEW_BUDGET_SEC if left is None else min(REVIEW_BUDGET_SEC, max(0.5, left - 1.0))
+        out = await asyncio.wait_for(reviewer.review(question, sentences, auths), budget)
     except asyncio.TimeoutError:
+        log.warning("교차검토 보류: 시간 초과")
         return ReviewResult(status="pending", reviewer=reviewer.name,
                             reason="검토가 오래 걸려 이번에는 건너뛰었어요. 답은 그대로 쓸 수 있어요")
     except ReviewUnavailable as e:
+        log.warning("교차검토 보류: %s", e)
         return ReviewResult(status="pending", reviewer=reviewer.name, reason=str(e))
     except Exception as e:  # 어떤 오류든 답을 막지 않는다
         return ReviewResult(status="pending", reviewer=reviewer.name, reason=f"검토 중 문제가 생겼어요 ({type(e).__name__})")
@@ -389,7 +447,8 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
         art = by_id.get(it.article_id.strip()) if it.article_id else None
         grounded = art is not None or (not it.article_id.strip() and it.error_type in _NO_ARTICLE_OK)
         fix = _strip_unknown_refs(redact(it.fix)[0].strip(), auths)
-        if _LATIN_WORD.search(fix):  # 엉뚱한 외국어·시스템 이름이 섞인 고친 문장은 버린다
+        # 엉뚱한 외국어·시스템 이름이 섞인 고친 문장은 버린다 (지적 자체는 남긴다)
+        if _LATIN_WORD.search(fix) or is_mixed(fix, " ".join([sentences[it.n - 1], *(a.text + a.title for a in auths)])):
             fix = ""
         notes.append(ReviewNote(
             sentence=sentences[it.n - 1],
@@ -401,12 +460,18 @@ async def run_review(reviewer, question: str, sentences: list[str], auths: list[
             status="confirmed" if grounded else "pending",
         ))
     if not notes:
+        if out.issues:  # 지적은 왔는데 어느 문장인지 알 수 없으면 "통과"로 하지 않는다
+            return ReviewResult(status="pending", reviewer=reviewer.name, reason="검토 AI 응답 모양이 맞지 않았어요")
+        if omitted:
+            return ReviewResult(status="partial", reviewer=reviewer.name, reason="일부 문장 또는 인용 조문만 검토했어요")
         return ReviewResult(status="passed", reviewer=reviewer.name)
     return ReviewResult(status="flagged", reviewer=reviewer.name, notes=notes)
 
 
 def step_text(r: ReviewResult) -> tuple[str, str]:
     """상담 '어떻게 만들었나' 줄에 넣을 말"""
+    if r.status in ("partial", "skipped"):
+        return r.reason, "skipped"
     if r.status == "passed":
         return f"다른 AI({r.reviewer})가 조문과 대조, 문제 없음", "done"
     if r.status == "flagged":

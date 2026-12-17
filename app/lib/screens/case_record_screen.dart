@@ -4,7 +4,10 @@ import '../data/case_repository.dart';
 import '../data/models.dart';
 import '../docs/doc_templates.dart';
 import '../evidence/evidence_screen.dart';
+import '../theme/app_colors.dart';
 import '../ui/pixel.dart';
+import '../widgets/info_widgets.dart';
+import '../widgets/pixel_office_banner.dart';
 import 'case_input_screen.dart';
 import 'doc_draft_screen.dart';
 
@@ -18,12 +21,14 @@ class CaseRecordScreen extends StatefulWidget {
     this.todo = const [],
     this.saidInCounsel = const [],
     this.notice = false,
+    this.fraudType,
   });
   final CaseRepository repo;
   final int caseId;
   final List<String> todo; // 마지막 상담 답변의 "지금 할 일"
   final List<String> saidInCounsel;
   final bool notice;
+  final String? fraudType; // 상담에서 정해진 사기 유형 (저장 사건에는 없어서 null 이면 재판 단계에서 민사/형사를 묻는다)
 
   @override
   State<CaseRecordScreen> createState() => _CaseRecordScreenState();
@@ -37,7 +42,11 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
 
   Future<void> _edit() async {
     await pxPush(context, (_) => CaseInputScreen(repo: widget.repo, caseId: widget.caseId));
-    if (mounted) setState(() => _bundle = widget.repo.load(widget.caseId));
+    if (mounted) {
+                    setState(() {
+                      _bundle = widget.repo.load(widget.caseId);
+                    });
+                  }
   }
 
   @override
@@ -60,17 +69,45 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(b.record.title,
-                  style: const TextStyle(fontFamily: Px.title, fontSize: 22, color: Px.ink)),
-              const SizedBox(height: 4),
-              Row(children: [
-                PixelTag(b.record.stage.label, size: 14),
-                if (b.record.damageAmount != null) ...[
-                  const SizedBox(width: 8),
-                  Text('피해 ${won(b.record.damageAmount!)}',
-                      style: const TextStyle(fontSize: 13, color: Px.sub)),
-                ],
-              ]),
+              const PixelOfficeBanner(height: 90),
+              const SizedBox(height: 14),
+              InformationCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(b.record.title,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    StatusBadge(b.record.stage.label),
+                    const Spacer(),
+                    if (b.record.damageAmount != null)
+                      Text('피해 ${won(b.record.damageAmount!)}',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                  ]),
+                ]),
+              ),
+              if (b.evidence.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                InformationCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Expanded(
+                          child: Text('증거 준비 현황',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                      Text('보유 ${b.evidence.where((e) => e.have).length}개 / 등록 ${b.evidence.length}개',
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                    ]),
+                    const SizedBox(height: 10),
+                    TaskProgressBar(
+                        done: b.evidence.where((e) => e.have).length, total: b.evidence.length),
+                    const SizedBox(height: 8),
+                    const Text('적어 둔 증거 중 내가 가진 수예요. AI 확인 결과나 사건 해결 정도가 아니에요.',
+                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                  ]),
+                ),
+              ],
               const SizedBox(height: 18),
               _h('증거 목록'),
               _box(
@@ -94,8 +131,16 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
               ],
               const SizedBox(height: 10),
               PixelButton(
-                onTap: () => pxPush(context,
-                    (_) => EvidenceScreen(store: widget.repo.evidence, caseId: widget.caseId)),
+                onTap: () async {
+                  await pxPush(context,
+                      (_) => EvidenceScreen(store: widget.repo.evidence, caseId: widget.caseId));
+                  // 보관함에서 넣고 뺀 증거가 "증거 준비 현황"에 바로 반영되도록 다시 읽는다
+                  if (mounted) {
+                    setState(() {
+                      _bundle = widget.repo.load(widget.caseId);
+                    });
+                  }
+                },
                 minHeight: 44,
                 shadow: 0,
                 border: 2,
@@ -111,7 +156,8 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
               _h('타임라인'),
               Container(
                 decoration:
-                    BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+                    BoxDecoration(color: Colors.white, border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(16)),
+                clipBehavior: Clip.antiAlias,
                 child: Table(
                   columnWidths: const {0: FixedColumnWidth(84)},
                   children: [
@@ -143,8 +189,11 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
                     context,
                     (_) => DocDraftScreen(
                           notice: widget.notice,
+                          store: widget.repo.drafts,
+                          caseId: widget.caseId,
                           facts: DocFacts(
                             stage: b.record.stage,
+                            fraudType: widget.fraudType,
                             amount: b.record.damageAmount,
                             timeline: b.timeline,
                             evidence: b.evidence,
@@ -185,11 +234,11 @@ class _CaseRecordScreenState extends State<CaseRecordScreen> {
 
   Widget _h(String t) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        child: Text(t, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
       );
 
   Widget _box(List<Widget> children) => Container(
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Px.ink, width: 2)),
+        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
 }
